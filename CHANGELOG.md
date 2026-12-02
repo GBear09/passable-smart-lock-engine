@@ -5,6 +5,15 @@ All notable changes to **Passable Smart Lock Engine** will be documented in this
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-01
+
+### ✨ Material 3 Expressive (M3E) Design Overhaul
+- **Modal Slot Editor & M3 Basic Confirmation Dialog**:
+  - Converted `_renderEdit()` Slot Editor from an inline card swap into a responsive **M3 Modal Dialog (desktop) / Bottom Sheet (mobile)** with a leading left `40×40px` close button (`X`), trailing `Save` action, `Escape` key & scrim dismissal, background scroll lock, and mobile swipe-down support — keeping the main card view stable behind it.
+  - Replaced `window.confirm()` in `_handleClear()` with an in-Shadow-DOM **M3 Basic Confirmation Dialog** (`28px` radius, `--m3-surface-high`, pill Cancel text button + filled error Delete button, `Escape` key & scrim dismissal).
+- **Cache-Busted Lovelace Resource Registration**: Added `?v={VERSION}` cache-busting in `__init__.py` (`_async_register_lovelace_resource`) so existing Lovelace resources update automatically on integration upgrades.
+- **M3E Token & Surface Hierarchy**: Added full Material 3 Expressive `--m3-*` design tokens and harmonized light/dark theme surfaces across the card and Visual Editor (eliminating `rgba(255,255,255,0.02/0.05)`, `#fafafa`, `#eee`, `#f5f5f5`, and `--secondary-background-color` contrast issues), added `getGridOptions()`, upgraded touch targets (`34–40px`), `:active` corner-radius morphing, `:focus-visible` focus rings, and `@media (prefers-reduced-motion: reduce)`.
+
 ## [1.2.1] - 2026-10-02
 
 ### Changed

@@ -1,10 +1,10 @@
-const CARD_VERSION = "2.3.1";
+const CARD_VERSION = "1.3.0";
 
 const LitElement = Object.getPrototypeOf(
-  customElements.get("hui-entities-card") ||
+  customElements.get("ha-panel-lovelace") ||
+    customElements.get("hui-entities-card") ||
     customElements.get("hui-masonry-view") ||
-    customElements.get("hui-view") ||
-    customElements.get("ha-panel-lovelace")
+    customElements.get("hc-main")
 );
 const html = LitElement.prototype.html;
 const css = LitElement.prototype.css;
@@ -379,6 +379,7 @@ class PassableLockManagerCard extends LitElement {
     _isFetchingActivity: { state: true },
     _isNativeEngine: { state: true },
     _engineData: { state: true },
+    _confirmDialog: { state: true },
   };
 
   constructor() {
@@ -419,6 +420,26 @@ class PassableLockManagerCard extends LitElement {
     this._isNativeEngine = false;
     this._engineData = null;
     this._lastEngineFetch = 0;
+    this._confirmDialog = null;
+    this._closeEditTimer = null;
+    this._scrollLockedElements = null;
+    this._touchStartY = undefined;
+    this._touchStartX = undefined;
+    this._touchCurrentY = undefined;
+    this._touchTarget = null;
+    this._touchInScroll = false;
+    this._touchDragging = false;
+    this._touchLockedHorizontal = false;
+    this._swipeResetTimer = null;
+    this._onKeyDown = (ev) => {
+      if (ev.key === "Escape") {
+        if (this._confirmDialog) {
+          this._closeConfirmDialog();
+        } else if (this._editingSlot) {
+          this._closeEdit();
+        }
+      }
+    };
 
     this._fullDaysList = [
       "Sunday",
@@ -434,6 +455,7 @@ class PassableLockManagerCard extends LitElement {
 
   connectedCallback() {
     super.connectedCallback();
+    window.addEventListener("keydown", this._onKeyDown);
     this._fetchUsers();
     this._fetchEngineData();
     this._fetchActivityData();
@@ -455,6 +477,10 @@ class PassableLockManagerCard extends LitElement {
 
   disconnectedCallback() {
     super.disconnectedCallback();
+    window.removeEventListener("keydown", this._onKeyDown);
+    clearTimeout(this._closeEditTimer);
+    clearTimeout(this._swipeResetTimer);
+    this._unlockBackgroundScroll();
     if (this._fetchTimer) {
       clearInterval(this._fetchTimer);
       this._fetchTimer = null;
@@ -516,6 +542,15 @@ class PassableLockManagerCard extends LitElement {
 
   getCardSize() {
     return 6;
+  }
+
+  getGridOptions() {
+    return {
+      columns: 12,
+      min_columns: 6,
+      rows: "auto",
+      min_rows: 2,
+    };
   }
 
   async _fetchEngineData() {
@@ -1198,11 +1233,134 @@ class PassableLockManagerCard extends LitElement {
     ];
   }
 
+  // --- MODAL SCROLL LOCK & MOBILE SWIPE HANDLERS ---
+  _lockBackgroundScroll() {
+    if (this._scrollLockedElements) return;
+    const locked = [];
+    let el = this;
+    while (el) {
+      if (el instanceof HTMLElement && el !== document.documentElement) {
+        const oy = window.getComputedStyle(el).overflowY;
+        if ((oy === "auto" || oy === "scroll" || oy === "overlay") && el.scrollHeight > el.clientHeight) {
+          locked.push({ el, prevOverflowY: el.style.overflowY });
+          el.style.overflowY = "hidden";
+        }
+      }
+      if (el.parentElement) el = el.parentElement;
+      else if (el.getRootNode && el.getRootNode() instanceof ShadowRoot) el = el.getRootNode().host;
+      else break;
+    }
+    const docEl = document.documentElement;
+    if (docEl) {
+      locked.push({ el: docEl, prevOverflowY: docEl.style.overflowY });
+      docEl.style.overflowY = "hidden";
+    }
+    this._scrollLockedElements = locked;
+  }
+
+  _unlockBackgroundScroll() {
+    if (!this._scrollLockedElements) return;
+    for (const item of this._scrollLockedElements) item.el.style.overflowY = item.prevOverflowY;
+    this._scrollLockedElements = null;
+  }
+
+  _handlePopupTouchStart(ev) {
+    if (!ev.touches || ev.touches.length !== 1) return;
+    const scrollArea = ev.currentTarget.querySelector(".modal-scroll-area");
+    this._touchInScroll = Boolean(scrollArea && scrollArea.contains(ev.target) && scrollArea.scrollTop > 2);
+    if (this._touchInScroll) return;
+    this._touchStartY = ev.touches[0].clientY;
+    this._touchStartX = ev.touches[0].clientX;
+    this._touchCurrentY = this._touchStartY;
+    this._touchTarget = ev.currentTarget;
+    this._touchDragging = false;
+    this._touchLockedHorizontal = false;
+  }
+
+  _handlePopupTouchMove(ev) {
+    if (this._touchInScroll || this._touchStartY === undefined || this._touchLockedHorizontal) return;
+    const curY = ev.touches[0].clientY;
+    const curX = ev.touches[0].clientX;
+    const dy = curY - this._touchStartY;
+    const dx = curX - this._touchStartX;
+    if (!this._touchDragging) {
+      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
+        this._touchLockedHorizontal = true;
+        return;
+      }
+      if (dy > 10) {
+        this._touchDragging = true;
+        this._touchTarget.style.transition = "none";
+      } else {
+        return;
+      }
+    }
+    this._touchCurrentY = curY;
+    const offset = Math.max(0, dy);
+    this._touchTarget.style.transform = `translateY(${offset}px)`;
+    const overlay = this.shadowRoot?.querySelector(".popup-overlay:not(.confirm-overlay)");
+    if (overlay) {
+      overlay.style.opacity = String(Math.max(0.25, 1 - offset / 380));
+    }
+  }
+
+  _handlePopupTouchEnd() {
+    if (!this._touchDragging || !this._touchTarget) {
+      this._touchStartY = undefined;
+      this._touchInScroll = false;
+      return;
+    }
+    const dy = (this._touchCurrentY ?? this._touchStartY) - this._touchStartY;
+    const target = this._touchTarget;
+    const overlay = this.shadowRoot?.querySelector(".popup-overlay:not(.confirm-overlay)");
+    this._touchStartY = undefined;
+    this._touchDragging = false;
+    this._touchInScroll = false;
+    if (dy > 110) {
+      this._closeEdit();
+    } else {
+      target.style.transition = "transform var(--m3-spatial-fast)";
+      target.style.transform = "";
+      if (overlay) overlay.style.opacity = "";
+      clearTimeout(this._swipeResetTimer);
+      this._swipeResetTimer = setTimeout(() => {
+        if (target) target.style.transition = "";
+      }, 360);
+    }
+  }
+
+  _handlePopupTouchCancel() {
+    if (this._touchTarget) {
+      this._touchTarget.style.transform = "";
+      this._touchTarget.style.transition = "";
+    }
+    const overlay = this.shadowRoot?.querySelector(".popup-overlay:not(.confirm-overlay)");
+    if (overlay) overlay.style.opacity = "";
+    this._touchStartY = undefined;
+    this._touchDragging = false;
+    this._touchInScroll = false;
+  }
+
+  _openConfirmDialog({ title, message, confirmLabel = "Delete", danger = true, onConfirm }) {
+    this._confirmDialog = { title, message, confirmLabel, danger, onConfirm };
+    this._lockBackgroundScroll();
+  }
+
+  _closeConfirmDialog() {
+    this._confirmDialog = null;
+    if (!this._editingSlot) {
+      this._unlockBackgroundScroll();
+    }
+  }
+
   // --- EVENT HANDLERS FOR SLOTS ---
   _openEdit(slot) {
     if (!this._canManagePins()) return;
+    clearTimeout(this._closeEditTimer);
+    clearTimeout(this._swipeResetTimer);
     this._editingSlot = slot;
     this._saveError = null;
+    this._lockBackgroundScroll();
     const slotData = this._getSlotData(slot) || {};
     let currentName = slotData.name || "";
     if (currentName.toLowerCase() === `slot ${slot}`.toLowerCase()) {
@@ -1230,8 +1388,23 @@ class PassableLockManagerCard extends LitElement {
   }
 
   _closeEdit() {
-    this._editingSlot = null;
-    this._saveError = null;
+    if (!this._editingSlot) return;
+    const overlay = this.shadowRoot?.querySelector(".popup-overlay:not(.confirm-overlay)");
+    const content = overlay?.querySelector(".popup-content");
+    if (overlay && content) {
+      overlay.classList.add("closing");
+      content.classList.add("closing");
+      clearTimeout(this._closeEditTimer);
+      this._closeEditTimer = setTimeout(() => {
+        this._editingSlot = null;
+        this._saveError = null;
+        if (!this._confirmDialog) this._unlockBackgroundScroll();
+      }, 150);
+    } else {
+      this._editingSlot = null;
+      this._saveError = null;
+      if (!this._confirmDialog) this._unlockBackgroundScroll();
+    }
   }
 
   async _handleSave(isTimed = null) {
@@ -1328,29 +1501,35 @@ class PassableLockManagerCard extends LitElement {
     const slot = this._editingSlot;
     if (!slot) return;
 
-    if (confirm(`Delete code slot ${slot}?`)) {
-      this._saveError = null;
-      try {
-        await this.hass.connection.sendMessagePromise({
-          type: "passable_smart_lock_engine/clear_slot",
-          slot: parseInt(slot, 10),
-        });
-        if (this._engineData?.slots && this._engineData.slots[slot]) {
-          this._engineData.slots[slot].name = "";
-          this._engineData.slots[slot].pin = "";
-          this._engineData.slots[slot].enabled = false;
-          this._engineData.slots[slot].guest_mode = false;
-          this._engineData.slots[slot].timer_expires_at = null;
+    this._openConfirmDialog({
+      title: `Delete Slot ${slot}?`,
+      message: `Clear the PIN code and settings for code slot ${slot}?`,
+      confirmLabel: "Delete",
+      danger: true,
+      onConfirm: async () => {
+        this._saveError = null;
+        try {
+          await this.hass.connection.sendMessagePromise({
+            type: "passable_smart_lock_engine/clear_slot",
+            slot: parseInt(slot, 10),
+          });
+          if (this._engineData?.slots && this._engineData.slots[slot]) {
+            this._engineData.slots[slot].name = "";
+            this._engineData.slots[slot].pin = "";
+            this._engineData.slots[slot].enabled = false;
+            this._engineData.slots[slot].guest_mode = false;
+            this._engineData.slots[slot].timer_expires_at = null;
+          }
+          this._closeEdit();
+          await this._fetchEngineData();
+          this.requestUpdate();
+        } catch (err) {
+          console.error("Passable Lock Engine: Clear slot error:", err);
+          this._saveError = err?.message || "Failed to clear slot.";
+          this.requestUpdate();
         }
-        this._closeEdit();
-        await this._fetchEngineData();
-        this.requestUpdate();
-      } catch (err) {
-        console.error("Passable Lock Engine: Clear slot error:", err);
-        this._saveError = err?.message || "Failed to clear slot.";
-        this.requestUpdate();
-      }
-    }
+      },
+    });
   }
 
   async _handleSyncLocks() {
@@ -1395,7 +1574,9 @@ class PassableLockManagerCard extends LitElement {
 
     return html`
       <ha-card class="container">
-        ${!this._editingSlot ? this._renderMainView() : this._renderEdit()}
+        ${this._renderMainView()}
+        ${this._editingSlot ? this._renderEdit() : ""}
+        ${this._renderConfirmDialog()}
       </ha-card>
     `;
   }
@@ -1981,25 +2162,59 @@ class PassableLockManagerCard extends LitElement {
   // --- EDIT MODAL VIEW ---
   _renderEdit() {
     const slot = this._editingSlot;
+    if (!slot) return "";
     const slotData = this._getSlotData(slot) || {};
     const isTimerActive = Boolean(slotData?.timer_expires_at);
 
     return html`
-      <div class="view fade-in">
-        <div class="edit-header">
-          <button class="back-button" @click=${this._closeEdit}>
-            ${Icons.ArrowLeft} Back
-          </button>
-          <div class="edit-header-right">
-            <div class="icon-box active circle">${slot}</div>
-            <div style="text-align: right">
-              <h2 class="edit-title">Slot ${slot}</h2>
-              <span class="edit-status ${this._localEnabled ? "success" : ""}">
-                ${this._localEnabled ? "Active" : "Disabled"}
-              </span>
+      <div
+        class="popup-overlay"
+        @click=${(ev) => {
+          if (ev.target === ev.currentTarget) this._closeEdit();
+        }}
+      >
+        <div
+          class="popup-content"
+          @click=${(ev) => ev.stopPropagation()}
+          @touchstart=${this._handlePopupTouchStart}
+          @touchmove=${this._handlePopupTouchMove}
+          @touchend=${this._handlePopupTouchEnd}
+          @touchcancel=${this._handlePopupTouchCancel}
+        >
+          <div class="drag-handle"></div>
+          <div class="popup-header">
+            <div class="popup-header-left">
+              <button
+                type="button"
+                class="close-button"
+                @click=${() => this._closeEdit()}
+                aria-label="Close"
+                title="Close"
+              >
+                <ha-icon icon="mdi:close"></ha-icon>
+              </button>
+              <div class="icon-box active circle">${slot}</div>
+              <div>
+                <h3 class="edit-title">Slot ${slot}</h3>
+                <div class="popup-header-sub">
+                  <span class="edit-status ${this._localEnabled ? "success" : ""}">
+                    ${this._localEnabled ? "Active" : "Disabled"}
+                  </span>
+                </div>
+              </div>
+            </div>
+            <div class="popup-header-actions">
+              <button
+                type="button"
+                class="header-save-btn"
+                @click=${() => this._handleSave(null)}
+              >
+                ${Icons.Save}
+                <span>Save</span>
+              </button>
             </div>
           </div>
-        </div>
+          <div class="modal-scroll-area">
 
         ${this._saveError
           ? html`<div
@@ -2199,7 +2414,7 @@ class PassableLockManagerCard extends LitElement {
                       <button
                         type="button"
                         class="button-outline"
-                        style="padding: 4px 10px; font-size: 12px; border-radius: 6px; ${this._localDuration === p.val && this._localDurationUnit === p.unit ? "background: var(--primary-color); color: #fff; border-color: var(--primary-color);" : ""}"
+                        style="padding: 4px 10px; font-size: 12px; border-radius: var(--m3-radius-full); ${this._localDuration === p.val && this._localDurationUnit === p.unit ? "background: var(--m3-primary); color: var(--m3-on-primary); border-color: var(--m3-primary);" : ""}"
                         @click=${() => {
                           this._localDuration = p.val;
                           this._localDurationUnit = p.unit;
@@ -2316,7 +2531,7 @@ class PassableLockManagerCard extends LitElement {
                   <button
                     type="button"
                     class="button-outline"
-                    style="flex: 1; padding: 6px 12px; font-size: 13px; font-weight: 500; border-radius: 8px; ${this._localSchedRecurrence !== "biweekly" ? "background: var(--primary-color, #2196f3); color: #fff; border-color: var(--primary-color, #2196f3);" : ""}"
+                    style="flex: 1; padding: 6px 12px; font-size: 13px; font-weight: 500; border-radius: var(--m3-radius-sm); ${this._localSchedRecurrence !== "biweekly" ? "background: var(--m3-primary); color: var(--m3-on-primary); border-color: var(--m3-primary);" : ""}"
                     ?disabled=${!this._localSchedEnabled}
                     @click=${() => {
                       this._localSchedRecurrence = "weekly";
@@ -2328,7 +2543,7 @@ class PassableLockManagerCard extends LitElement {
                   <button
                     type="button"
                     class="button-outline"
-                    style="flex: 1; padding: 6px 12px; font-size: 13px; font-weight: 500; border-radius: 8px; ${this._localSchedRecurrence === "biweekly" ? "background: var(--primary-color, #2196f3); color: #fff; border-color: var(--primary-color, #2196f3);" : ""}"
+                    style="flex: 1; padding: 6px 12px; font-size: 13px; font-weight: 500; border-radius: var(--m3-radius-sm); ${this._localSchedRecurrence === "biweekly" ? "background: var(--m3-primary); color: var(--m3-on-primary); border-color: var(--m3-primary);" : ""}"
                     ?disabled=${!this._localSchedEnabled}
                     @click=${() => {
                       this._localSchedRecurrence = "biweekly";
@@ -2423,16 +2638,55 @@ class PassableLockManagerCard extends LitElement {
           )}
         </div>
 
-        <div class="footer-actions">
-          <button class="button-danger" @click=${this._handleClear}>
-            ${Icons.Trash2} Delete
-          </button>
-          <button
-            class="button-primary"
-            @click=${() => this._handleSave(null)}
-          >
-            ${Icons.Save} Save
-          </button>
+            <div class="footer-actions">
+              <button type="button" class="button-danger" @click=${this._handleClear}>
+                ${Icons.Trash2} Delete
+              </button>
+              <button
+                type="button"
+                class="button-primary"
+                @click=${() => this._handleSave(null)}
+              >
+                ${Icons.Save} Save
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  _renderConfirmDialog() {
+    const d = this._confirmDialog;
+    if (!d) return "";
+    return html`
+      <div class="popup-overlay confirm-overlay" @click=${() => this._closeConfirmDialog()}>
+        <div
+          class="m3-confirm-dialog"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="m3-confirm-title"
+          aria-describedby="m3-confirm-body"
+          @click=${(ev) => ev.stopPropagation()}
+        >
+          <h3 id="m3-confirm-title" class="m3-confirm-title">${d.title}</h3>
+          <p id="m3-confirm-body" class="m3-confirm-body">${d.message}</p>
+          <div class="m3-confirm-actions">
+            <button
+              type="button"
+              class="m3-btn-text"
+              @click=${() => this._closeConfirmDialog()}
+            >Cancel</button>
+            <button
+              type="button"
+              class="m3-btn-filled ${d.danger !== false ? "danger" : ""}"
+              @click=${() => {
+                const fn = d.onConfirm;
+                this._closeConfirmDialog();
+                if (fn) fn();
+              }}
+            >${d.confirmLabel || "Confirm"}</button>
+          </div>
         </div>
       </div>
     `;
@@ -2474,31 +2728,83 @@ class PassableLockManagerCard extends LitElement {
     return css`
       :host {
         display: block;
+        font-family: var(--ha-font-family-body, var(--font-family, inherit));
+
+        /* Material 3 Expressive Surface Hierarchy (Nerwyn Material You v5 + HA fallbacks) */
+        --m3-surface-low: var(--md-sys-color-surface-container-low, var(--card-background-color, #fff));
+        --m3-surface: var(--md-sys-color-surface-container, rgba(128, 128, 128, 0.08));
+        --m3-surface-high: var(--md-sys-color-surface-container-high, rgba(128, 128, 128, 0.12));
+        --m3-surface-highest: var(--md-sys-color-surface-container-highest, rgba(128, 128, 128, 0.16));
+        --m3-on-surface: var(--md-sys-color-on-surface, var(--primary-text-color));
+        --m3-on-surface-variant: var(--md-sys-color-on-surface-variant, var(--secondary-text-color));
+        --m3-outline-variant: var(--md-sys-color-outline-variant, var(--divider-color, rgba(128, 128, 128, 0.22)));
+
+        /* Material 3 Accent Roles */
+        --m3-primary: var(--md-sys-color-primary, var(--primary-color, #03a9f4));
+        --m3-on-primary: var(--md-sys-color-on-primary, var(--text-primary-color, #fff));
+        --m3-primary-container: var(--md-sys-color-primary-container, color-mix(in srgb, var(--m3-primary) 18%, transparent));
+        --m3-on-primary-container: var(--md-sys-color-on-primary-container, var(--m3-primary));
+        --m3-secondary-container: var(--md-sys-color-secondary-container, color-mix(in srgb, var(--m3-primary) 14%, var(--m3-surface-high)));
+        --m3-on-secondary-container: var(--md-sys-color-on-secondary-container, var(--m3-on-surface));
+        --m3-tertiary: var(--md-sys-color-tertiary, #9333ea);
+        --m3-tertiary-container: var(--md-sys-color-tertiary-container, color-mix(in srgb, var(--m3-tertiary) 18%, transparent));
+        --m3-on-tertiary-container: var(--md-sys-color-on-tertiary-container, var(--m3-tertiary));
+        --m3-error: var(--md-sys-color-error, var(--error-color, #dc2626));
+        --m3-error-container: var(--md-sys-color-error-container, color-mix(in srgb, var(--m3-error) 18%, transparent));
+        --m3-on-error-container: var(--md-sys-color-on-error-container, var(--m3-error));
+
+        /* Harmonized Semantic Colors */
+        --m3-good: var(--success-color, #16a34a);
+        --m3-warn: var(--warning-color, #d97706);
+        --m3-danger: var(--error-color, #dc2626);
+        --m3-info: var(--info-color, #0284c7);
+
+        /* Material 3 Expressive Shape Scale */
+        --m3-radius-card: var(--ha-card-border-radius, var(--md-sys-shape-corner-extra-large, 28px));
+        --m3-radius-inner: clamp(16px, calc(var(--ha-card-border-radius, 28px) - 8px), 20px);
+        --m3-radius-lg: var(--md-sys-shape-corner-large, 16px);
+        --m3-radius-md: var(--md-sys-shape-corner-medium, 12px);
+        --m3-radius-sm: var(--md-sys-shape-corner-small, 8px);
+        --m3-radius-full: var(--md-sys-shape-corner-full, 9999px);
+
+        /* Material 3 Expressive Spring Motion */
+        --m3-spatial-fast: var(--md-sys-motion-expressive-spatial-fast, 350ms cubic-bezier(0.42, 1.67, 0.21, 0.90));
+        --m3-spatial-default: var(--md-sys-motion-expressive-spatial-default, 500ms cubic-bezier(0.38, 1.21, 0.22, 1.00));
+        --m3-effects-fast: var(--md-sys-motion-expressive-effects-fast, 150ms cubic-bezier(0.31, 0.94, 0.34, 1.00));
+        --m3-effects-default: var(--md-sys-motion-expressive-effects-default, 200ms cubic-bezier(0.34, 0.80, 0.34, 1.00));
+
+        /* State Layers & Focus */
+        --m3-state-hover: color-mix(in srgb, var(--m3-on-surface) 8%, transparent);
+        --m3-state-press: color-mix(in srgb, var(--m3-on-surface) 12%, transparent);
+        --m3-focus-ring: var(--wa-focus-ring, 3px solid var(--md-sys-color-secondary, var(--m3-primary)));
       }
+
+      button:focus-visible,
+      .slot-card:focus-visible,
+      .activity-expand-bar:focus-visible,
+      .section-header:focus-visible,
+      .toggle-row:focus-visible,
+      .day-chip:focus-visible,
+      input:focus-visible,
+      select:focus-visible {
+        outline: var(--m3-focus-ring);
+        outline-offset: 2px;
+      }
+
       .loading {
-        color: var(--primary-text-color);
+        color: var(--m3-on-surface);
         padding: 20px;
       }
       ha-card.container {
-        font-family: Roboto, "Segoe UI", sans-serif;
-        background-color: var(
-          --ha-card-background,
-          var(--card-background-color, #fff)
-        );
-        color: var(--primary-text-color, #212121);
-        border-radius: var(--ha-card-border-radius, 12px);
-        box-shadow: var(
-          --ha-card-box-shadow,
-          0 2px 2px 0 rgba(0, 0, 0, 0.14),
-          0 1px 5px 0 rgba(0, 0, 0, 0.12),
-          0 3px 1px -2px rgba(0, 0, 0, 0.2)
-        );
+        border-radius: var(--m3-radius-card);
+        background: var(--ha-card-background, var(--m3-surface-low));
+        box-shadow: var(--ha-card-box-shadow, var(--md-sys-elevation-level1, 0 2px 4px rgba(0, 0, 0, 0.1)));
+        overflow: hidden;
+        color: var(--m3-on-surface);
         box-sizing: border-box;
         width: 100%;
-        overflow: hidden;
         position: relative;
-        min-height: 280px;
-        transition: height 0.3s ease;
+        min-height: 240px;
       }
       .view {
         padding: 16px;
@@ -2506,7 +2812,7 @@ class PassableLockManagerCard extends LitElement {
         box-sizing: border-box;
       }
       .fade-in {
-        animation: fadeIn 0.3s ease-out;
+        animation: fadeIn var(--m3-effects-default) forwards;
       }
 
       /* Header */
@@ -2515,26 +2821,33 @@ class PassableLockManagerCard extends LitElement {
         justify-content: space-between;
         align-items: flex-end;
         margin-bottom: 16px;
-        border-bottom: 1px solid var(--divider-color, #e0e0e0);
-        padding-bottom: 16px;
+        border-bottom: 1px solid var(--m3-outline-variant);
+        padding-bottom: 14px;
+        gap: 10px;
+        flex-wrap: wrap;
       }
       .header-left {
         display: flex;
         flex-direction: column;
+        min-width: 0;
       }
       .title {
-        font-size: 24px;
-        font-weight: 500;
+        font-family: var(--ha-font-family-heading, var(--font-family, inherit));
+        font-size: var(--md-sys-typescale-emphasized-headline-small-size, 22px);
+        font-weight: var(--md-sys-typescale-emphasized-headline-small-weight, 600);
+        line-height: var(--md-sys-typescale-headline-small-line-height, 28px);
+        letter-spacing: var(--md-sys-typescale-headline-small-tracking, -0.01em);
         margin: 0;
-        letter-spacing: -0.01em;
         display: flex;
         align-items: center;
+        color: var(--m3-on-surface);
       }
       .subtitle {
-        color: var(--secondary-text-color, #757575);
-        font-size: 14px;
-        margin: 0;
-        margin-top: 4px;
+        color: var(--m3-on-surface-variant);
+        font-size: var(--md-sys-typescale-body-medium-size, 14px);
+        line-height: var(--md-sys-typescale-body-medium-line-height, 20px);
+        font-weight: var(--md-sys-typescale-body-medium-weight, 400);
+        margin: 4px 0 0;
       }
       .header-right {
         display: flex;
@@ -2550,62 +2863,67 @@ class PassableLockManagerCard extends LitElement {
       }
       .status-pill {
         font-size: 12px;
-        font-weight: 600;
-        padding: 4px 10px;
-        border-radius: 16px;
-        display: flex;
+        font-weight: 700;
+        padding: 5px 11px;
+        border-radius: var(--m3-radius-full);
+        display: inline-flex;
         align-items: center;
         gap: 6px;
         text-transform: uppercase;
         letter-spacing: 0.04em;
       }
       .status-pill.locked {
-        background-color: rgba(var(--rgb-success-color, 76, 175, 80), 0.15);
-        color: var(--success-color, #4caf50);
-        border: 1px solid rgba(var(--rgb-success-color, 76, 175, 80), 0.3);
+        background: color-mix(in srgb, var(--m3-good) 16%, transparent);
+        color: var(--m3-good);
+        border: 1px solid color-mix(in srgb, var(--m3-good) 34%, transparent);
       }
       .status-pill.unlocked {
-        background-color: rgba(var(--rgb-warning-color, 255, 152, 0), 0.15);
-        color: var(--warning-color, #ff9800);
-        border: 1px solid rgba(var(--rgb-warning-color, 255, 152, 0), 0.3);
+        background: color-mix(in srgb, var(--m3-warn) 16%, transparent);
+        color: var(--m3-warn);
+        border: 1px solid color-mix(in srgb, var(--m3-warn) 34%, transparent);
       }
       .status-pill.jammed {
-        background-color: rgba(var(--rgb-error-color, 244, 67, 54), 0.2);
-        color: var(--error-color, #f44336);
-        border: 1px solid rgba(var(--rgb-error-color, 244, 67, 54), 0.5);
+        background: color-mix(in srgb, var(--m3-danger) 18%, transparent);
+        color: var(--m3-danger);
+        border: 1px solid color-mix(in srgb, var(--m3-danger) 48%, transparent);
         animation: pulseWarning 1.5s infinite;
       }
       .lock-all-btn {
-        background-color: var(--primary-color, #2196f3);
-        color: var(--text-primary-color, #fff);
+        background: var(--m3-primary);
+        color: var(--m3-on-primary);
         border: none;
-        border-radius: 16px;
-        padding: 4px 12px;
+        border-radius: var(--m3-radius-full);
+        padding: 6px 14px;
+        min-height: 34px;
+        font-family: inherit;
         font-size: 12px;
-        font-weight: 600;
-        display: flex;
+        font-weight: 700;
+        display: inline-flex;
         align-items: center;
         gap: 6px;
         cursor: pointer;
-        transition: all 0.2s;
-        box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+        transition: border-radius var(--m3-spatial-fast), transform var(--m3-spatial-fast), opacity var(--m3-effects-fast);
+        box-shadow: var(--md-sys-elevation-level1, 0 2px 4px rgba(0, 0, 0, 0.16));
       }
       .lock-all-btn:hover {
-        opacity: 0.9;
-        transform: translateY(-1px);
+        opacity: 0.92;
+      }
+      .lock-all-btn:active {
+        border-radius: var(--m3-radius-sm);
+        transform: scale(0.95);
       }
 
       /* Doors Hero Section */
       .doors-section {
-        margin-bottom: 24px;
+        margin-bottom: 20px;
       }
       .section-label {
         font-size: 11px;
-        font-weight: 600;
+        font-weight: 700;
         text-transform: uppercase;
         letter-spacing: 0.08em;
-        color: var(--secondary-text-color, #757575);
-        margin-bottom: 12px;
+        color: var(--m3-on-surface-variant);
+        margin-bottom: 10px;
       }
       .doors-grid {
         display: grid;
@@ -2613,37 +2931,34 @@ class PassableLockManagerCard extends LitElement {
         gap: 12px;
       }
       .door-card {
-        background-color: var(
-          --secondary-background-color,
-          rgba(255, 255, 255, 0.05)
-        );
-        border: 1px solid var(--divider-color, rgba(255, 255, 255, 0.1));
-        border-radius: var(--ha-card-border-radius, 12px);
-        padding: 16px;
+        background: var(--m3-surface);
+        border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 55%, transparent);
+        border-radius: var(--m3-radius-inner);
+        padding: 15px;
         display: flex;
         flex-direction: column;
-        gap: 14px;
-        transition: all 0.25s ease;
+        gap: 12px;
+        transition: background var(--m3-effects-default), border-color var(--m3-effects-fast);
         position: relative;
         overflow: hidden;
       }
       .door-card.locked {
-        border-left: 4px solid var(--success-color, #4caf50);
+        border-left: 4px solid var(--m3-good);
       }
       .door-card.unlocked {
-        border-left: 4px solid var(--warning-color, #ff9800);
-        background-color: rgba(var(--rgb-warning-color, 255, 152, 0), 0.04);
+        border-left: 4px solid var(--m3-warn);
+        background: color-mix(in srgb, var(--m3-warn) 8%, var(--m3-surface));
       }
       .door-card.jammed {
-        border-left: 4px solid var(--error-color, #f44336);
-        border-color: rgba(var(--rgb-error-color, 244, 67, 54), 0.5);
-        background-color: rgba(var(--rgb-error-color, 244, 67, 54), 0.08);
+        border-left: 4px solid var(--m3-danger);
+        border-color: color-mix(in srgb, var(--m3-danger) 48%, transparent);
+        background: color-mix(in srgb, var(--m3-danger) 10%, var(--m3-surface));
       }
       .jammed-alert-banner {
-        background-color: var(--error-color, #f44336);
-        color: white;
+        background: var(--m3-danger);
+        color: #ffffff;
         padding: 6px 12px;
-        border-radius: 6px;
+        border-radius: var(--m3-radius-sm);
         font-size: 11px;
         font-weight: 700;
         display: flex;
@@ -2658,22 +2973,23 @@ class PassableLockManagerCard extends LitElement {
         gap: 12px;
       }
       .door-icon-wrapper {
-        width: 38px;
-        height: 38px;
-        border-radius: 50%;
+        width: 40px;
+        height: 40px;
+        border-radius: var(--m3-radius-full);
         display: flex;
         align-items: center;
         justify-content: center;
-        background-color: var(--secondary-background-color, #eee);
-        color: var(--secondary-text-color, #757575);
+        background: var(--m3-surface-high);
+        color: var(--m3-on-surface-variant);
+        flex-shrink: 0;
       }
       .door-icon-wrapper.locked {
-        background-color: rgba(var(--rgb-success-color, 76, 175, 80), 0.15);
-        color: var(--success-color, #4caf50);
+        background: color-mix(in srgb, var(--m3-good) 16%, transparent);
+        color: var(--m3-good);
       }
       .door-icon-wrapper.unlocked {
-        background-color: rgba(var(--rgb-warning-color, 255, 152, 0), 0.15);
-        color: var(--warning-color, #ff9800);
+        background: color-mix(in srgb, var(--m3-warn) 16%, transparent);
+        color: var(--m3-warn);
       }
       .door-title-wrapper {
         flex: 1;
@@ -2683,37 +2999,41 @@ class PassableLockManagerCard extends LitElement {
         margin: 0;
         font-size: 16px;
         font-weight: 600;
+        color: var(--m3-on-surface);
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
       }
       .door-time {
         font-size: 12px;
-        color: var(--secondary-text-color, #757575);
+        color: var(--m3-on-surface-variant);
         margin-top: 2px;
         display: block;
+        font-variant-numeric: tabular-nums;
       }
       .battery-pill {
         display: flex;
         align-items: center;
         gap: 4px;
         font-size: 12px;
-        font-weight: 600;
-        padding: 4px 8px;
-        border-radius: 12px;
-        background-color: var(--secondary-background-color, #eee);
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        padding: 4px 9px;
+        border-radius: var(--m3-radius-full);
+        background: var(--m3-surface-high);
+        color: var(--m3-on-surface-variant);
       }
       .battery-pill.good {
-        color: var(--success-color, #4caf50);
-        background-color: rgba(var(--rgb-success-color, 76, 175, 80), 0.12);
+        color: var(--m3-good);
+        background: color-mix(in srgb, var(--m3-good) 15%, transparent);
       }
       .battery-pill.warning {
-        color: var(--warning-color, #ff9800);
-        background-color: rgba(var(--rgb-warning-color, 255, 152, 0), 0.12);
+        color: var(--m3-warn);
+        background: color-mix(in srgb, var(--m3-warn) 15%, transparent);
       }
       .battery-pill.critical {
-        color: var(--error-color, #f44336);
-        background-color: rgba(var(--rgb-error-color, 244, 67, 54), 0.15);
+        color: var(--m3-danger);
+        background: color-mix(in srgb, var(--m3-danger) 18%, transparent);
         animation: pulseWarning 1.5s infinite;
       }
 
@@ -2725,41 +3045,47 @@ class PassableLockManagerCard extends LitElement {
         display: flex;
         align-items: center;
         gap: 12px;
-        padding: 10px 16px;
-        border-radius: 10px;
-        border: 1px solid var(--divider-color, #e0e0e0);
+        padding: 10px 14px;
+        min-height: 48px;
+        border-radius: var(--m3-radius-md);
+        border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 65%, transparent);
         cursor: pointer;
-        transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+        transition: border-radius var(--m3-spatial-fast), transform var(--m3-spatial-fast), background var(--m3-effects-fast), box-shadow var(--m3-effects-fast);
         text-align: left;
-        background-color: var(--card-background-color, #fff);
-        color: var(--primary-text-color);
+        background: var(--m3-surface-high);
+        color: var(--m3-on-surface);
+        font-family: inherit;
       }
       .door-toggle-btn:hover {
-        transform: translateY(-1px);
-        box-shadow: 0 4px 8px rgba(0, 0, 0, 0.08);
+        background: var(--m3-surface-highest);
+      }
+      .door-toggle-btn:active {
+        border-radius: var(--m3-radius-lg);
+        transform: scale(0.985);
       }
       .door-toggle-btn.btn-locked {
-        border-color: rgba(var(--rgb-success-color, 76, 175, 80), 0.4);
+        border-color: color-mix(in srgb, var(--m3-good) 40%, transparent);
       }
       .door-toggle-btn.btn-locked .btn-icon {
-        color: var(--success-color, #4caf50);
-        background-color: rgba(var(--rgb-success-color, 76, 175, 80), 0.12);
+        color: var(--m3-good);
+        background: color-mix(in srgb, var(--m3-good) 15%, transparent);
       }
       .door-toggle-btn.btn-unlocked {
-        border-color: rgba(var(--rgb-warning-color, 255, 152, 0), 0.4);
-        background-color: rgba(var(--rgb-warning-color, 255, 152, 0), 0.06);
+        border-color: color-mix(in srgb, var(--m3-warn) 42%, transparent);
+        background: color-mix(in srgb, var(--m3-warn) 10%, var(--m3-surface-high));
       }
       .door-toggle-btn.btn-unlocked .btn-icon {
-        color: var(--warning-color, #ff9800);
-        background-color: rgba(var(--rgb-warning-color, 255, 152, 0), 0.15);
+        color: var(--m3-warn);
+        background: color-mix(in srgb, var(--m3-warn) 18%, transparent);
       }
       .btn-icon {
-        width: 32px;
-        height: 32px;
-        border-radius: 8px;
+        width: 34px;
+        height: 34px;
+        border-radius: var(--m3-radius-sm);
         display: flex;
         align-items: center;
         justify-content: center;
+        flex-shrink: 0;
       }
       .btn-text {
         display: flex;
@@ -2768,22 +3094,20 @@ class PassableLockManagerCard extends LitElement {
       .btn-action-label {
         font-size: 14px;
         font-weight: 600;
+        color: var(--m3-on-surface);
       }
       .btn-sub-label {
         font-size: 11px;
-        color: var(--secondary-text-color, #757575);
+        color: var(--m3-on-surface-variant);
       }
 
       /* 24-Hour Activity & Timeline Section */
       .activity-section {
-        margin-bottom: 24px;
-        background-color: var(
-          --secondary-background-color,
-          rgba(255, 255, 255, 0.03)
-        );
-        border: 1px solid var(--divider-color, rgba(255, 255, 255, 0.1));
-        border-radius: var(--ha-card-border-radius, 12px);
-        padding: 16px;
+        margin-bottom: 20px;
+        background: var(--m3-surface);
+        border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 55%, transparent);
+        border-radius: var(--m3-radius-inner);
+        padding: 15px;
       }
       .activity-title-group {
         display: flex;
@@ -2793,7 +3117,7 @@ class PassableLockManagerCard extends LitElement {
       .activity-icon-header {
         display: flex;
         align-items: center;
-        color: var(--primary-color, #2196f3);
+        color: var(--m3-primary);
       }
       .timeline-header-actions {
         display: flex;
@@ -2801,23 +3125,27 @@ class PassableLockManagerCard extends LitElement {
         gap: 8px;
       }
       .feed-refresh-btn {
-        background: transparent;
-        border: 1px solid var(--divider-color, rgba(255, 255, 255, 0.15));
-        color: var(--secondary-text-color, #757575);
+        background: var(--m3-surface-high);
+        border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 60%, transparent);
+        color: var(--m3-on-surface-variant);
         cursor: pointer;
-        padding: 4px;
-        width: 24px;
-        height: 24px;
+        padding: 0;
+        width: 34px;
+        height: 34px;
         display: flex;
         align-items: center;
         justify-content: center;
-        border-radius: 50%;
-        transition: all 0.2s;
+        border-radius: var(--m3-radius-full);
+        transition: border-radius var(--m3-spatial-fast), transform var(--m3-spatial-fast), color var(--m3-effects-fast), border-color var(--m3-effects-fast);
       }
       .feed-refresh-btn:hover {
-        color: var(--primary-color, #2196f3);
-        border-color: var(--primary-color, #2196f3);
-        background-color: rgba(var(--rgb-primary-color, 33, 150, 243), 0.08);
+        color: var(--m3-primary);
+        border-color: var(--m3-primary);
+        background: var(--m3-primary-container);
+      }
+      .feed-refresh-btn:active {
+        border-radius: var(--m3-radius-sm);
+        transform: scale(0.92);
       }
       .feed-refresh-btn.spinning {
         animation: spin 1s linear infinite;
@@ -2828,23 +3156,29 @@ class PassableLockManagerCard extends LitElement {
         flex-wrap: wrap;
       }
       .filter-pill {
-        background-color: transparent;
-        border: 1px solid var(--divider-color, #e0e0e0);
-        color: var(--secondary-text-color, #757575);
-        border-radius: 12px;
-        padding: 3px 10px;
-        font-size: 11px;
-        font-weight: 500;
+        background: transparent;
+        border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 65%, transparent);
+        color: var(--m3-on-surface-variant);
+        border-radius: var(--m3-radius-full);
+        padding: 5px 11px;
+        min-height: 30px;
+        font-family: inherit;
+        font-size: 11.5px;
+        font-weight: 600;
         cursor: pointer;
-        transition: all 0.2s;
+        transition: border-radius var(--m3-spatial-fast), transform var(--m3-spatial-fast), background var(--m3-effects-fast), color var(--m3-effects-fast);
       }
       .filter-pill:hover {
-        background-color: rgba(var(--rgb-primary-color, 33, 150, 243), 0.08);
+        background: var(--m3-state-hover);
+      }
+      .filter-pill:active {
+        border-radius: var(--m3-radius-sm);
+        transform: scale(0.95);
       }
       .filter-pill.active {
-        background-color: var(--primary-color, #2196f3);
-        color: var(--text-primary-color, #fff);
-        border-color: var(--primary-color, #2196f3);
+        background: var(--m3-primary);
+        color: var(--m3-on-primary);
+        border-color: var(--m3-primary);
       }
 
       .timeline-bar-wrapper {
@@ -2854,103 +3188,99 @@ class PassableLockManagerCard extends LitElement {
       .timeline-bar {
         height: 20px;
         width: 100%;
-        border-radius: 6px;
+        border-radius: var(--m3-radius-sm);
         overflow: hidden;
         display: flex;
-        background-color: var(--divider-color, #e0e0e0);
-        box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.15);
+        background: var(--m3-surface-highest);
+        box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.12);
       }
       .timeline-segment {
         height: 100%;
-        transition: transform 0.15s ease, filter 0.15s ease;
+        transition: transform var(--m3-effects-fast), filter var(--m3-effects-fast);
         cursor: pointer;
         min-width: 2px;
       }
       .timeline-segment:hover {
-        filter: brightness(1.2);
+        filter: brightness(1.15);
         transform: scaleY(1.15);
         z-index: 2;
       }
-      .timeline-segment.locked {
-        background-color: var(--success-color, #4caf50);
-      }
-      .timeline-segment.unlocked {
-        background-color: var(--warning-color, #ff9800);
-      }
-      .timeline-segment.jammed {
-        background-color: var(--error-color, #f44336);
-      }
+      .timeline-segment.locked { background: var(--m3-good); }
+      .timeline-segment.unlocked { background: var(--m3-warn); }
+      .timeline-segment.jammed { background: var(--m3-danger); }
 
       .timeline-tooltip {
         margin-top: 8px;
         padding: 6px 12px;
-        background-color: var(--card-background-color, #212121);
-        color: var(--primary-text-color, #fff);
-        border: 1px solid var(--divider-color, #424242);
-        border-radius: 20px;
+        background: var(--m3-surface-highest);
+        color: var(--m3-on-surface);
+        border: 1px solid var(--m3-outline-variant);
+        border-radius: var(--m3-radius-full);
         font-size: 11px;
         display: inline-flex;
         align-items: center;
         gap: 8px;
-        box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
+        box-shadow: var(--md-sys-elevation-level2, 0 4px 10px rgba(0, 0, 0, 0.18));
       }
       .tooltip-dot {
         width: 8px;
         height: 8px;
-        border-radius: 50%;
+        border-radius: var(--m3-radius-full);
       }
-      .tooltip-dot.locked {
-        background-color: var(--success-color, #4caf50);
-      }
-      .tooltip-dot.unlocked {
-        background-color: var(--warning-color, #ff9800);
-      }
-      .tooltip-dot.jammed {
-        background-color: var(--error-color, #f44336);
-      }
+      .tooltip-dot.locked { background: var(--m3-good); }
+      .tooltip-dot.unlocked { background: var(--m3-warn); }
+      .tooltip-dot.jammed { background: var(--m3-danger); }
       .tooltip-state {
         font-weight: 700;
         letter-spacing: 0.04em;
       }
       .tooltip-time {
-        font-weight: 500;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
       }
       .tooltip-duration {
-        color: var(--secondary-text-color, #9e9e9e);
+        color: var(--m3-on-surface-variant);
+        font-variant-numeric: tabular-nums;
       }
 
       .timeline-axis {
         display: flex;
         justify-content: space-between;
         font-size: 10px;
-        color: var(--secondary-text-color, #757575);
+        font-variant-numeric: tabular-nums;
+        color: var(--m3-on-surface-variant);
         margin-top: 6px;
       }
 
       /* Collapsible Recent Activity Expander Bar */
       .activity-expand-bar {
         margin-top: 14px;
-        padding: 8px 12px;
-        border-radius: 8px;
-        border: 1px solid var(--divider-color, rgba(255, 255, 255, 0.1));
-        background-color: rgba(255, 255, 255, 0.02);
-        color: var(--primary-text-color);
+        padding: 9px 12px;
+        min-height: 36px;
+        box-sizing: border-box;
+        border-radius: var(--m3-radius-sm);
+        border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 55%, transparent);
+        background: var(--m3-surface-high);
+        color: var(--m3-on-surface);
         cursor: pointer;
         display: flex;
         align-items: center;
         justify-content: space-between;
         font-size: 12px;
-        font-weight: 500;
-        transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+        font-weight: 600;
+        transition: background var(--m3-effects-fast), border-color var(--m3-effects-fast), transform var(--m3-spatial-fast);
         user-select: none;
       }
       .activity-expand-bar:hover {
-        background-color: rgba(var(--rgb-primary-color, 33, 150, 243), 0.08);
-        border-color: var(--primary-color, #2196f3);
+        background: var(--m3-primary-container);
+        border-color: var(--m3-primary);
+      }
+      .activity-expand-bar:active {
+        transform: scale(0.99);
       }
       .activity-expand-bar.open {
-        border-color: var(--primary-color, #2196f3);
-        background-color: rgba(var(--rgb-primary-color, 33, 150, 243), 0.05);
+        border-color: var(--m3-primary);
+        background: var(--m3-primary-container);
       }
       .expand-bar-left {
         display: flex;
@@ -2958,21 +3288,21 @@ class PassableLockManagerCard extends LitElement {
         gap: 6px;
       }
       .expand-chevron {
-        color: var(--primary-color, #2196f3);
+        color: var(--m3-primary);
         display: flex;
         align-items: center;
       }
       .expand-hint {
         font-size: 11px;
-        color: var(--secondary-text-color, #757575);
+        color: var(--m3-on-surface-variant);
         text-transform: uppercase;
         letter-spacing: 0.05em;
       }
 
-      /* Detailed Event Feed Container (Inside Activity Section) */
+      /* Detailed Event Feed Container */
       .event-feed-container {
         margin-top: 12px;
-        border-top: 1px solid var(--divider-color, rgba(255, 255, 255, 0.08));
+        border-top: 1px solid color-mix(in srgb, var(--m3-outline-variant) 55%, transparent);
         padding-top: 12px;
       }
       .event-list-scrollable {
@@ -2983,14 +3313,10 @@ class PassableLockManagerCard extends LitElement {
         overflow-y: auto;
         padding-right: 4px;
       }
-      .event-list-scrollable::-webkit-scrollbar {
-        width: 4px;
-      }
-      .event-list-scrollable::-webkit-scrollbar-track {
-        background: transparent;
-      }
+      .event-list-scrollable::-webkit-scrollbar { width: 4px; }
+      .event-list-scrollable::-webkit-scrollbar-track { background: transparent; }
       .event-list-scrollable::-webkit-scrollbar-thumb {
-        background-color: var(--divider-color, rgba(255, 255, 255, 0.2));
+        background: var(--m3-outline-variant);
         border-radius: 4px;
       }
       .event-row {
@@ -2998,35 +3324,35 @@ class PassableLockManagerCard extends LitElement {
         align-items: center;
         gap: 12px;
         padding: 8px 12px;
-        border-radius: 8px;
-        background-color: rgba(255, 255, 255, 0.02);
-        border: 1px solid var(--divider-color, rgba(255, 255, 255, 0.06));
-        transition: all 0.2s;
+        border-radius: var(--m3-radius-sm);
+        background: var(--m3-surface-high);
+        border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 50%, transparent);
+        transition: background var(--m3-effects-fast), border-color var(--m3-effects-fast);
       }
       .event-row:hover {
-        background-color: rgba(var(--rgb-primary-color, 33, 150, 243), 0.04);
-        border-color: rgba(var(--rgb-primary-color, 33, 150, 243), 0.2);
+        background: var(--m3-surface-highest);
+        border-color: color-mix(in srgb, var(--m3-primary) 30%, transparent);
       }
       .event-icon-box {
-        width: 32px;
-        height: 32px;
-        border-radius: 50%;
+        width: 34px;
+        height: 34px;
+        border-radius: var(--m3-radius-full);
         display: flex;
         align-items: center;
         justify-content: center;
         flex-shrink: 0;
       }
       .event-icon-box.locked {
-        background-color: rgba(var(--rgb-success-color, 76, 175, 80), 0.15);
-        color: var(--success-color, #4caf50);
+        background: color-mix(in srgb, var(--m3-good) 16%, transparent);
+        color: var(--m3-good);
       }
       .event-icon-box.unlocked {
-        background-color: rgba(var(--rgb-warning-color, 255, 152, 0), 0.15);
-        color: var(--warning-color, #ff9800);
+        background: color-mix(in srgb, var(--m3-warn) 16%, transparent);
+        color: var(--m3-warn);
       }
       .event-icon-box.jammed {
-        background-color: rgba(var(--rgb-error-color, 244, 67, 54), 0.2);
-        color: var(--error-color, #f44336);
+        background: color-mix(in srgb, var(--m3-danger) 18%, transparent);
+        color: var(--m3-danger);
       }
       .event-details {
         flex: 1;
@@ -3041,24 +3367,18 @@ class PassableLockManagerCard extends LitElement {
       .event-door-badge {
         font-size: 11px;
         font-weight: 600;
-        padding: 2px 6px;
-        border-radius: 4px;
-        background-color: var(--secondary-background-color, #eee);
-        color: var(--primary-text-color);
+        padding: 2px 7px;
+        border-radius: var(--m3-radius-full);
+        background: var(--m3-surface-highest);
+        color: var(--m3-on-surface);
       }
       .event-action {
         font-size: 13px;
         font-weight: 600;
       }
-      .event-action.locked {
-        color: var(--success-color, #4caf50);
-      }
-      .event-action.unlocked {
-        color: var(--warning-color, #ff9800);
-      }
-      .event-action.jammed {
-        color: var(--error-color, #f44336);
-      }
+      .event-action.locked { color: var(--m3-good); }
+      .event-action.unlocked { color: var(--m3-warn); }
+      .event-action.jammed { color: var(--m3-danger); }
       .event-sub-line {
         display: flex;
         align-items: center;
@@ -3066,7 +3386,7 @@ class PassableLockManagerCard extends LitElement {
       }
       .event-actor {
         font-size: 12px;
-        color: var(--secondary-text-color, #757575);
+        color: var(--m3-on-surface-variant);
         display: flex;
         align-items: center;
         gap: 4px;
@@ -3077,21 +3397,23 @@ class PassableLockManagerCard extends LitElement {
       .event-time-box {
         text-align: right;
         flex-shrink: 0;
+        font-variant-numeric: tabular-nums;
       }
       .event-time-clock {
         font-size: 12px;
         font-weight: 600;
         display: block;
+        color: var(--m3-on-surface);
       }
       .event-time-rel {
         font-size: 10px;
-        color: var(--secondary-text-color, #757575);
+        color: var(--m3-on-surface-variant);
         display: block;
         margin-top: 2px;
       }
       .empty-feed {
         font-size: 12px;
-        color: var(--secondary-text-color, #757575);
+        color: var(--m3-on-surface-variant);
         font-style: italic;
         padding: 8px 0;
         text-align: center;
@@ -3109,15 +3431,16 @@ class PassableLockManagerCard extends LitElement {
       }
       .section-label-text {
         font-size: 11px;
-        font-weight: 600;
+        font-weight: 700;
         text-transform: uppercase;
         letter-spacing: 0.08em;
-        color: var(--secondary-text-color, #757575);
+        color: var(--m3-on-surface-variant);
       }
       .slots-badge-counter {
         font-size: 12px;
-        font-weight: 500;
-        color: var(--secondary-text-color, #757575);
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        color: var(--m3-on-surface-variant);
       }
       .slots-badge-counter .divider {
         margin: 0 2px;
@@ -3125,23 +3448,28 @@ class PassableLockManagerCard extends LitElement {
       .expand-toggle-btn {
         width: 100%;
         margin-top: 12px;
-        padding: 10px;
-        border-radius: 8px;
-        border: 1px dashed var(--divider-color, #bdbdbd);
-        background-color: transparent;
-        color: var(--primary-color, #2196f3);
+        padding: 10px 14px;
+        min-height: 40px;
+        border-radius: var(--m3-radius-md);
+        border: 1px dashed var(--m3-outline-variant);
+        background: transparent;
+        color: var(--m3-primary);
         cursor: pointer;
         display: flex;
         align-items: center;
         justify-content: center;
         gap: 6px;
+        font-family: inherit;
         font-size: 13px;
-        font-weight: 500;
-        transition: all 0.2s;
+        font-weight: 600;
+        transition: background var(--m3-effects-fast), border-color var(--m3-effects-fast), transform var(--m3-spatial-fast);
       }
       .expand-toggle-btn:hover {
-        background-color: rgba(var(--rgb-primary-color, 33, 150, 243), 0.06);
-        border-color: var(--primary-color, #2196f3);
+        background: var(--m3-primary-container);
+        border-color: var(--m3-primary);
+      }
+      .expand-toggle-btn:active {
+        transform: scale(0.985);
       }
 
       /* Slot Grid */
@@ -3151,32 +3479,34 @@ class PassableLockManagerCard extends LitElement {
         gap: 12px;
       }
       .slot-card {
-        border-radius: var(--ha-card-border-radius, 8px);
-        padding: 16px;
+        border-radius: var(--m3-radius-inner);
+        padding: 15px;
         cursor: pointer;
-        transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+        transition: border-color var(--m3-effects-fast), background var(--m3-effects-fast), transform var(--m3-spatial-fast), box-shadow var(--m3-effects-fast);
         opacity: 0;
-        animation: slideUp 0.3s cubic-bezier(0, 0, 0.2, 1) forwards;
+        animation: slideUp var(--m3-effects-default) forwards;
         display: flex;
         flex-direction: column;
-        min-height: 130px;
+        min-height: 126px;
         position: relative;
-        transform: scale(1);
       }
       .slot-card:hover {
         transform: translateY(-2px);
-        box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+        box-shadow: var(--md-sys-elevation-level2, 0 4px 8px rgba(0, 0, 0, 0.1));
+      }
+      .slot-card:active {
+        transform: scale(0.97);
       }
       .slot-card.enabled {
-        background-color: var(--secondary-background-color, #f5f5f5);
-        border: 1px solid var(--divider-color, #e0e0e0);
+        background: var(--m3-surface);
+        border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 55%, transparent);
       }
       .slot-card.enabled:hover {
-        border-color: var(--primary-color, #2196f3);
+        border-color: var(--m3-primary);
       }
       .slot-card.disabled {
-        background-color: transparent;
-        border: 1px dashed var(--divider-color, #bdbdbd);
+        background: transparent;
+        border: 1px dashed var(--m3-outline-variant);
       }
       .card-header {
         display: flex;
@@ -3186,48 +3516,53 @@ class PassableLockManagerCard extends LitElement {
       }
       .icon-box {
         padding: 8px;
-        border-radius: 50%;
+        border-radius: var(--m3-radius-full);
         display: flex;
         align-items: center;
         justify-content: center;
-        transition: background-color 0.2s;
-        background-color: var(--secondary-background-color, #eee);
-        color: var(--disabled-text-color, #bdbdbd);
+        transition: background var(--m3-effects-fast), color var(--m3-effects-fast);
+        background: var(--m3-surface-high);
+        color: var(--m3-on-surface-variant);
       }
       .icon-box.active {
-        background-color: rgba(var(--rgb-primary-color, 33, 150, 243), 0.1);
-        color: var(--primary-color, #2196f3);
+        background: var(--m3-primary-container);
+        color: var(--m3-on-primary-container);
       }
       .icon-box.circle {
-        border-radius: 50%;
-        width: 32px;
-        height: 32px;
+        border-radius: var(--m3-radius-full);
+        width: 34px;
+        height: 34px;
         padding: 0;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        flex-shrink: 0;
       }
       .slot-number {
         font-size: 12px;
-        font-weight: 500;
-        color: var(--secondary-text-color, #757575);
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        color: var(--m3-on-surface-variant);
       }
       .card-body {
-        margin-bottom: 16px;
+        margin-bottom: 14px;
       }
       .card-title {
-        font-weight: 500;
-        font-size: 16px;
+        font-weight: 600;
+        font-size: 15px;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
         margin: 0 0 4px 0;
-        color: var(--disabled-text-color, #9e9e9e);
+        color: var(--m3-on-surface-variant);
       }
       .card-title.active {
-        color: var(--primary-text-color, #212121);
+        color: var(--m3-on-surface);
       }
       .pin-text {
-        font-size: 14px;
-        color: var(--secondary-text-color, #757575);
+        font-size: 13.5px;
+        color: var(--m3-on-surface-variant);
         font-family: monospace;
+        font-variant-numeric: tabular-nums;
         margin: 0;
         letter-spacing: 1px;
       }
@@ -3240,128 +3575,336 @@ class PassableLockManagerCard extends LitElement {
       .badge {
         font-size: 11px;
         padding: 2px 8px;
-        border-radius: 12px;
-        font-weight: 500;
+        border-radius: var(--m3-radius-full);
+        font-weight: 600;
         display: flex;
         align-items: center;
         text-transform: uppercase;
-        letter-spacing: 0.05em;
+        letter-spacing: 0.04em;
       }
       .badge svg {
         margin-right: 4px;
       }
       .badge.offline {
-        background-color: rgba(0, 0, 0, 0.05);
-        color: var(--disabled-text-color, #9e9e9e);
+        background: var(--m3-surface-high);
+        color: var(--m3-on-surface-variant);
       }
       .badge.success {
-        background-color: rgba(var(--rgb-success-color, 76, 175, 80), 0.15);
-        color: var(--success-color, #4caf50);
+        background: color-mix(in srgb, var(--m3-good) 16%, transparent);
+        color: var(--m3-good);
       }
       .badge.warning {
-        background-color: rgba(var(--rgb-warning-color, 255, 152, 0), 0.15);
-        color: var(--warning-color, #ff9800);
+        background: color-mix(in srgb, var(--m3-warn) 16%, transparent);
+        color: var(--m3-warn);
       }
       .badge.info {
-        background-color: rgba(var(--rgb-info-color, 33, 150, 243), 0.15);
-        color: var(--info-color, #2196f3);
+        background: color-mix(in srgb, var(--m3-info) 16%, transparent);
+        color: var(--m3-info);
       }
       .engine-badge {
         display: inline-flex;
         align-items: center;
         font-size: 0.68rem;
-        font-weight: 600;
-        padding: 1px 7px;
-        border-radius: 9999px;
+        font-weight: 700;
+        padding: 2px 8px;
+        border-radius: var(--m3-radius-full);
         margin-left: 8px;
         letter-spacing: 0.02em;
         vertical-align: middle;
       }
       .engine-badge.native {
-        background: rgba(16, 185, 129, 0.15);
-        color: #10b981;
-        border: 1px solid rgba(16, 185, 129, 0.3);
+        background: color-mix(in srgb, var(--m3-good) 16%, transparent);
+        color: var(--m3-good);
+        border: 1px solid color-mix(in srgb, var(--m3-good) 32%, transparent);
       }
       .engine-badge.offline {
-        background: rgba(244, 67, 54, 0.15);
-        color: #f44336;
-        border: 1px solid rgba(244, 67, 54, 0.3);
+        background: color-mix(in srgb, var(--m3-danger) 16%, transparent);
+        color: var(--m3-danger);
+        border: 1px solid color-mix(in srgb, var(--m3-danger) 32%, transparent);
       }
       .sync-btn {
-        background: transparent;
-        color: var(--secondary-text-color, #757575);
-        border: 1px solid var(--divider-color, rgba(255, 255, 255, 0.15));
-        border-radius: 12px;
-        padding: 3px 8px;
-        font-size: 11px;
-        font-weight: 500;
+        background: var(--m3-surface-high);
+        color: var(--m3-on-surface-variant);
+        border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 60%, transparent);
+        border-radius: var(--m3-radius-full);
+        padding: 4px 10px;
+        min-height: 30px;
+        font-family: inherit;
+        font-size: 11.5px;
+        font-weight: 600;
         display: inline-flex;
         align-items: center;
         gap: 4px;
         cursor: pointer;
-        transition: all 0.2s;
+        transition: border-radius var(--m3-spatial-fast), transform var(--m3-spatial-fast), color var(--m3-effects-fast), border-color var(--m3-effects-fast);
       }
       .sync-btn:hover {
-        color: var(--primary-color, #2196f3);
-        border-color: var(--primary-color, #2196f3);
+        color: var(--m3-primary);
+        border-color: var(--m3-primary);
+      }
+      .sync-btn:active {
+        border-radius: var(--m3-radius-sm);
+        transform: scale(0.95);
       }
 
-      /* Edit View Styles */
-      .edit-header {
+      /* M3 RESPONSIVE MODAL DIALOG / BOTTOM SHEET & BASIC CONFIRM DIALOG */
+      .popup-overlay {
+        position: fixed;
+        inset: 0;
+        background-color: var(--mdc-dialog-scrim-color, var(--dialog-backdrop-background, rgba(0, 0, 0, 0.32)));
+        backdrop-filter: var(--ha-dialog-scrim-backdrop-filter, var(--dialog-backdrop-filter, none));
+        -webkit-backdrop-filter: var(--ha-dialog-scrim-backdrop-filter, var(--dialog-backdrop-filter, none));
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        padding: 16px;
+        box-sizing: border-box;
+        overscroll-behavior: contain;
+        z-index: 9999;
+        animation: ha-popup-backdrop-fade-in var(--m3-effects-default) forwards;
+        will-change: opacity;
+      }
+      .popup-overlay.confirm-overlay {
+        z-index: 10002;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+      }
+      .popup-overlay.closing {
+        animation: ha-popup-backdrop-fade-out var(--m3-effects-fast) forwards;
+      }
+      .popup-content {
+        background-color: var(--ha-dialog-surface-background, var(--m3-surface-high));
+        padding: 16px 18px 20px;
+        border-radius: var(--ha-dialog-border-radius, var(--m3-radius-card));
+        width: 100%;
+        max-width: 520px;
+        max-height: 90vh;
+        overflow: hidden;
+        overscroll-behavior: contain;
+        touch-action: pan-y;
+        color: var(--m3-on-surface);
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        box-shadow: var(--md-sys-elevation-level3, 0 16px 40px rgba(0, 0, 0, 0.35));
+        border: none;
+        box-sizing: border-box;
+        animation: ha-popup-dialog-in var(--m3-spatial-default) forwards;
+        will-change: transform, opacity;
+      }
+      .popup-content.closing {
+        animation: ha-popup-dialog-out var(--m3-effects-fast) forwards;
+      }
+      .drag-handle {
+        display: none;
+      }
+      .popup-header {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        margin-bottom: 24px;
-        padding-bottom: 16px;
-        border-bottom: 1px solid var(--divider-color, #e0e0e0);
+        gap: 10px;
+        padding-bottom: 10px;
+        border-bottom: 1px solid var(--m3-outline-variant);
+        flex-shrink: 0;
       }
-      .back-button {
+      .popup-header-left {
         display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+      }
+      .popup-header-sub {
+        font-size: 12px;
+        color: var(--m3-on-surface-variant);
+      }
+      .popup-header-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+      .close-button {
+        background: transparent;
+        border: none;
+        width: 40px;
+        height: 40px;
+        padding: 0;
+        cursor: pointer;
+        color: var(--m3-on-surface-variant);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: var(--m3-radius-full);
+        flex-shrink: 0;
+        transition: border-radius var(--m3-spatial-fast), transform var(--m3-spatial-fast), background var(--m3-effects-fast), color var(--m3-effects-fast);
+      }
+      .close-button:hover {
+        background-color: var(--m3-state-hover);
+        color: var(--m3-on-surface);
+      }
+      .close-button:active {
+        background-color: var(--m3-state-press);
+        border-radius: var(--m3-radius-md);
+        transform: scale(0.92);
+      }
+      .close-button ha-icon {
+        --mdc-icon-size: 20px;
+      }
+      .header-save-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 36px;
+        padding: 0 14px;
+        border-radius: var(--m3-radius-full);
+        border: none;
+        background: var(--m3-primary);
+        color: var(--m3-on-primary);
+        font-family: inherit;
+        font-size: 13px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: border-radius var(--m3-spatial-fast), transform var(--m3-spatial-fast), opacity var(--m3-effects-fast);
+      }
+      .header-save-btn:hover { opacity: 0.92; }
+      .header-save-btn:active {
+        border-radius: var(--m3-radius-sm);
+        transform: scale(0.95);
+      }
+      .modal-scroll-area {
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+        touch-action: pan-y;
+        max-height: calc(90vh - 104px);
+        padding-right: 2px;
+      }
+
+      .m3-confirm-dialog {
+        background-color: var(--ha-dialog-surface-background, var(--m3-surface-high));
+        color: var(--m3-on-surface);
+        border-radius: 28px;
+        width: 100%;
+        max-width: 340px;
+        padding: 24px;
+        box-sizing: border-box;
+        box-shadow: var(--md-sys-elevation-level3, 0 16px 40px rgba(0, 0, 0, 0.35));
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        animation: ha-popup-dialog-in var(--m3-spatial-default) forwards;
+      }
+      .m3-confirm-title {
+        margin: 0;
+        font-family: var(--ha-font-family-heading, var(--font-family, inherit));
+        font-size: var(--md-sys-typescale-headline-small-size, 20px);
+        font-weight: var(--md-sys-typescale-headline-small-weight, 600);
+        color: var(--m3-on-surface);
+      }
+      .m3-confirm-body {
+        margin: 0;
+        font-size: var(--md-sys-typescale-body-medium-size, 14px);
+        line-height: 1.45;
+        color: var(--m3-on-surface-variant);
+      }
+      .m3-confirm-actions {
+        display: flex;
+        justify-content: flex-end;
         align-items: center;
         gap: 8px;
-        background: none;
+        margin-top: 6px;
+      }
+      .m3-btn-text {
+        min-height: 40px;
+        padding: 0 16px;
+        border-radius: var(--m3-radius-full);
         border: none;
-        color: var(--primary-text-color);
+        background: transparent;
+        color: var(--m3-primary);
+        font-family: inherit;
+        font-size: 14px;
+        font-weight: 600;
         cursor: pointer;
-        font-size: 16px;
-        font-weight: 500;
-        padding: 8px 8px 8px 0;
-        transition: opacity 0.2s;
+        transition: border-radius var(--m3-spatial-fast), transform var(--m3-spatial-fast), background var(--m3-effects-fast);
       }
-      .back-button:hover {
-        opacity: 0.7;
+      .m3-btn-text:hover { background: var(--m3-state-hover); }
+      .m3-btn-text:active { border-radius: var(--m3-radius-sm); transform: scale(0.96); }
+      .m3-btn-filled {
+        min-height: 40px;
+        padding: 0 20px;
+        border-radius: var(--m3-radius-full);
+        border: none;
+        background: var(--m3-primary);
+        color: var(--m3-on-primary);
+        font-family: inherit;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: border-radius var(--m3-spatial-fast), transform var(--m3-spatial-fast);
       }
-      .edit-header-right {
-        display: flex;
-        align-items: center;
-        gap: 16px;
+      .m3-btn-filled.danger {
+        background: var(--m3-error);
+        color: #ffffff;
       }
+      .m3-btn-filled:active { border-radius: var(--m3-radius-sm); transform: scale(0.96); }
+
+      @media (max-width: 768px) {
+        .popup-overlay:not(.confirm-overlay) {
+          align-items: flex-end;
+          padding: 0;
+        }
+        .popup-content {
+          max-width: 100%;
+          border-radius: var(--ha-dialog-border-radius, 28px) var(--ha-dialog-border-radius, 28px) 0 0;
+          padding-bottom: max(24px, env(safe-area-inset-bottom, 24px));
+          animation: ha-popup-sheet-in var(--m3-spatial-default) forwards;
+        }
+        .popup-content.closing {
+          animation: ha-popup-sheet-out var(--m3-effects-fast) forwards;
+        }
+        .drag-handle {
+          display: block;
+          width: 32px;
+          height: 4px;
+          background-color: var(--ha-bottom-sheet-handle-color, var(--m3-on-surface-variant));
+          opacity: 0.4;
+          border-radius: var(--m3-radius-full);
+          margin: -4px auto 10px auto;
+          flex-shrink: 0;
+        }
+      }
+
+      /* Edit View Styles */
       .edit-title {
         margin: 0;
-        font-size: 20px;
-        font-weight: 500;
+        font-family: var(--ha-font-family-heading, var(--font-family, inherit));
+        font-size: var(--md-sys-typescale-title-large-size, 1.15rem);
+        font-weight: var(--md-sys-typescale-emphasized-title-large-weight, 600);
+        color: var(--ha-dialog-header-title-color, var(--m3-on-surface));
       }
       .edit-status {
         font-size: 12px;
-        color: var(--secondary-text-color);
+        color: var(--m3-on-surface-variant);
       }
       .edit-status.success {
-        color: var(--success-color, #4caf50);
+        color: var(--m3-good);
       }
       .edit-body {
         display: flex;
         flex-direction: column;
-        gap: 24px;
+        gap: 18px;
+        padding-top: 4px;
       }
       .input-group {
         display: flex;
         flex-direction: column;
-        gap: 8px;
+        gap: 6px;
       }
       .input-label {
         font-size: 12px;
-        font-weight: 500;
-        color: var(--primary-color, #2196f3);
+        font-weight: 600;
+        color: var(--m3-primary);
         margin-left: 4px;
       }
       .input-wrapper {
@@ -3372,55 +3915,63 @@ class PassableLockManagerCard extends LitElement {
       .icon-absolute {
         position: absolute;
         left: 12px;
-        color: var(--secondary-text-color, #757575);
+        color: var(--m3-on-surface-variant);
         display: flex;
         z-index: 1;
       }
       .custom-input {
         width: 100%;
-        background-color: var(--secondary-background-color, #f5f5f5);
-        color: var(--primary-text-color, #212121);
-        border: 1px solid var(--divider-color, #bdbdbd);
-        border-radius: var(--ha-card-border-radius, 12px);
-        padding: 16px 16px 16px 44px;
-        font-size: 16px;
+        background: var(--m3-surface-highest);
+        color: var(--m3-on-surface);
+        border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 70%, transparent);
+        border-radius: var(--m3-radius-md);
+        padding: 13px 14px 13px 42px;
+        font-family: inherit;
+        font-size: 15px;
         outline: none;
         box-sizing: border-box;
-        transition: border-color 0.2s, background-color 0.2s;
+        transition: border-color var(--m3-effects-fast), background var(--m3-effects-fast);
       }
       .custom-input:focus {
-        border-color: var(--primary-color, #2196f3);
-        background-color: var(--card-background-color, #fff);
+        border-color: var(--m3-primary);
+        background: var(--m3-surface-low);
       }
       .pin-input {
         font-family: monospace;
+        font-variant-numeric: tabular-nums;
         letter-spacing: 2px;
       }
       .icon-button {
-        background: transparent;
-        border: 1px solid var(--divider-color);
-        border-radius: 50%;
-        width: 48px;
-        height: 48px;
+        background: var(--m3-surface-high);
+        border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 65%, transparent);
+        border-radius: var(--m3-radius-full);
+        width: 44px;
+        height: 44px;
         display: flex;
         align-items: center;
         justify-content: center;
-        color: var(--secondary-text-color);
+        color: var(--m3-on-surface-variant);
         cursor: pointer;
-        transition: all 0.2s;
+        flex-shrink: 0;
+        transition: border-radius var(--m3-spatial-fast), transform var(--m3-spatial-fast), background var(--m3-effects-fast), color var(--m3-effects-fast);
       }
       .icon-button:hover {
-        background-color: var(--secondary-background-color);
-        color: var(--primary-color);
+        background: var(--m3-surface-highest);
+        color: var(--m3-primary);
+      }
+      .icon-button:active {
+        border-radius: var(--m3-radius-md);
+        transform: scale(0.92);
       }
       .custom-select {
         width: 100%;
-        background-color: var(--secondary-background-color, #f5f5f5);
-        color: var(--primary-text-color, #212121);
-        border: 1px solid var(--divider-color, #bdbdbd);
-        border-radius: var(--ha-card-border-radius, 12px);
-        padding: 16px;
-        font-size: 16px;
+        background: var(--m3-surface-highest);
+        color: var(--m3-on-surface);
+        border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 70%, transparent);
+        border-radius: var(--m3-radius-md);
+        padding: 13px 14px;
+        font-family: inherit;
+        font-size: 15px;
         outline: none;
         appearance: none;
         box-sizing: border-box;
@@ -3429,15 +3980,24 @@ class PassableLockManagerCard extends LitElement {
         background-position: right 12px top 50%;
         background-size: 10px;
       }
+      .settings-list {
+        border-radius: var(--m3-radius-lg);
+        border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 55%, transparent);
+        background: var(--m3-surface);
+        overflow: hidden;
+      }
       .toggle-row {
         display: flex;
         justify-content: space-between;
         align-items: center;
         padding: 12px 16px;
-        background-color: var(--card-background-color, #fff);
+        background: transparent;
         cursor: pointer;
-        border-bottom: 1px solid var(--divider-color, #eee);
-        transition: background-color 0.2s;
+        border-bottom: 1px solid color-mix(in srgb, var(--m3-outline-variant) 50%, transparent);
+        transition: background var(--m3-effects-fast);
+      }
+      .toggle-row:hover {
+        background: var(--m3-state-hover);
       }
       .toggle-row.no-border {
         border-bottom: none;
@@ -3449,219 +4009,219 @@ class PassableLockManagerCard extends LitElement {
       .toggle-info {
         display: flex;
         align-items: center;
-        gap: 16px;
+        gap: 14px;
       }
       .toggle-title {
-        font-size: 16px;
-        color: var(--primary-text-color);
+        font-size: 15px;
+        font-weight: 600;
+        color: var(--m3-on-surface);
       }
       .toggle-desc {
         font-size: 12px;
-        color: var(--secondary-text-color);
+        color: var(--m3-on-surface-variant);
       }
 
       .toggle-switch {
-        width: 52px;
-        height: 32px;
-        background-color: var(--switch-unchecked-track-color, #e7e0ec);
-        border: 2px solid var(--switch-unchecked-button-color, #79747e);
-        border-radius: 16px;
+        width: 50px;
+        height: 30px;
+        background: var(--m3-surface-highest);
+        border: 2px solid var(--m3-outline-variant);
+        border-radius: var(--m3-radius-full);
         position: relative;
-        transition: background-color 0.2s ease, border-color 0.2s ease;
+        transition: background var(--m3-effects-fast), border-color var(--m3-effects-fast);
         box-sizing: border-box;
+        flex-shrink: 0;
       }
       .toggle-switch.active {
-        background-color: var(
-          --switch-checked-track-color,
-          var(--primary-color, #6750a4)
-        );
-        border-color: var(
-          --switch-checked-track-color,
-          var(--primary-color, #6750a4)
-        );
+        background: var(--m3-primary);
+        border-color: var(--m3-primary);
       }
       .toggle-knob {
         width: 16px;
         height: 16px;
-        background-color: var(--switch-unchecked-button-color, #79747e);
-        border-radius: 50%;
+        background: var(--m3-on-surface-variant);
+        border-radius: var(--m3-radius-full);
         position: absolute;
         top: 50%;
-        left: 6px;
+        left: 5px;
         transform: translateY(-50%);
-        transition: all 0.2s cubic-bezier(0.2, 0, 0, 1);
+        transition: all var(--m3-spatial-fast);
       }
       .toggle-knob.active {
-        width: 24px;
-        height: 24px;
-        background-color: var(--switch-checked-button-color, #ffffff);
-        left: calc(100% - 24px - 2px);
+        width: 22px;
+        height: 22px;
+        background: var(--m3-on-primary);
+        left: calc(100% - 24px);
       }
 
       .section {
-        background-color: var(--card-background-color, #fff);
-        border-radius: var(--ha-card-border-radius, 12px);
-        border: 1px solid var(--divider-color, #e0e0e0);
+        background: var(--m3-surface);
+        border-radius: var(--m3-radius-lg);
+        border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 55%, transparent);
         overflow: hidden;
-        margin-top: 8px;
       }
       .section-header {
-        padding: 16px;
+        padding: 14px 16px;
         display: flex;
         justify-content: space-between;
         align-items: center;
         cursor: pointer;
-        background-color: var(--secondary-background-color, #fafafa);
+        background: var(--m3-surface-high);
         border-bottom: 1px solid transparent;
+        transition: background var(--m3-effects-fast);
       }
       .section-header:hover {
-        background-color: var(--secondary-background-color, #eee);
+        background: var(--m3-surface-highest);
       }
       .section-header.open {
-        border-bottom-color: var(--divider-color, #e0e0e0);
+        border-bottom-color: color-mix(in srgb, var(--m3-outline-variant) 55%, transparent);
       }
       .section-title {
         display: flex;
         align-items: center;
         gap: 12px;
         font-size: 14px;
-        font-weight: 500;
-        color: var(--primary-text-color);
+        font-weight: 600;
+        color: var(--m3-on-surface);
       }
       .section-chevron {
-        color: var(--secondary-text-color);
-        transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        color: var(--m3-on-surface-variant);
+        transition: transform var(--m3-spatial-fast);
       }
       .section-content-wrapper {
         overflow: hidden;
-        transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        transition: all var(--m3-effects-default);
       }
       .section-content {
-        padding: 16px;
+        padding: 14px 16px;
         display: flex;
         flex-direction: column;
-        gap: 16px;
+        gap: 14px;
       }
       .inline-grid {
         display: grid;
         grid-template-columns: 1fr 1fr;
-        gap: 16px;
+        gap: 12px;
       }
       .time-input {
-        padding-left: 16px;
+        padding-left: 14px;
       }
 
       .day-chips {
         display: flex;
         justify-content: space-between;
-        gap: 8px;
+        gap: 6px;
       }
       .day-chip {
         flex: 1;
         aspect-ratio: 1;
-        border-radius: 50%;
+        min-height: 36px;
+        border-radius: var(--m3-radius-full);
         display: flex;
         align-items: center;
         justify-content: center;
         font-size: 13px;
-        font-weight: 600;
+        font-weight: 700;
         cursor: pointer;
-        background-color: var(--secondary-background-color, #f5f5f5);
-        color: var(--secondary-text-color, #757575);
-        border: 1px solid var(--divider-color, #bdbdbd);
-        transition: all 0.2s;
+        background: var(--m3-surface-high);
+        color: var(--m3-on-surface-variant);
+        border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 65%, transparent);
+        transition: border-radius var(--m3-spatial-fast), transform var(--m3-spatial-fast), background var(--m3-effects-fast), color var(--m3-effects-fast);
+      }
+      .day-chip:active {
+        border-radius: var(--m3-radius-sm);
+        transform: scale(0.92);
       }
       .day-chip.selected {
-        background-color: var(--primary-color, #2196f3);
-        color: var(--on-primary-color, #fff);
-        border-color: var(--primary-color, #2196f3);
+        background: var(--m3-primary);
+        color: var(--m3-on-primary);
+        border-color: var(--m3-primary);
       }
 
       .footer-actions {
-        padding: 24px 0;
+        padding: 18px 0 4px;
         display: flex;
-        gap: 16px;
+        gap: 12px;
       }
       .button-primary,
       .button-danger,
       .button-outline {
-        padding: 10px 24px;
-        border-radius: 24px;
-        font-weight: 500;
+        padding: 10px 20px;
+        min-height: 40px;
+        border-radius: var(--m3-radius-full);
+        font-family: inherit;
+        font-weight: 600;
         font-size: 14px;
-        display: flex;
+        display: inline-flex;
         align-items: center;
         justify-content: center;
         gap: 8px;
         cursor: pointer;
         flex: 1;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        transition: all 0.2s;
+        transition: border-radius var(--m3-spatial-fast), transform var(--m3-spatial-fast), background var(--m3-effects-fast), opacity var(--m3-effects-fast);
+      }
+      .button-primary:active,
+      .button-danger:active,
+      .button-outline:active {
+        border-radius: var(--m3-radius-sm);
+        transform: scale(0.96);
       }
       .button-primary {
-        background-color: var(--primary-color, #2196f3);
-        color: var(--text-primary-color, #fff);
+        background: var(--m3-primary);
+        color: var(--m3-on-primary);
         border: none;
-        box-shadow: 0 2px 4px -1px rgba(0, 0, 0, 0.2),
-          0 4px 5px 0 rgba(0, 0, 0, 0.14), 0 1px 10px 0 rgba(0, 0, 0, 0.12);
+        box-shadow: var(--md-sys-elevation-level1, 0 2px 4px rgba(0, 0, 0, 0.2));
       }
       .button-primary:hover {
-        box-shadow: 0 4px 5px 0 rgba(0, 0, 0, 0.14),
-          0 1px 10px 0 rgba(0, 0, 0, 0.12), 0 2px 4px -1px rgba(0, 0, 0, 0.2);
+        opacity: 0.92;
       }
       .button-danger {
-        background-color: transparent;
-        color: var(--error-color, #f44336);
-        border: 1px solid var(--error-color, #f44336);
+        background: var(--m3-error-container);
+        color: var(--m3-on-error-container);
+        border: 1px solid color-mix(in srgb, var(--m3-error) 35%, transparent);
       }
       .button-danger:hover {
-        background-color: rgba(var(--rgb-error-color), 0.1);
+        background: color-mix(in srgb, var(--m3-error) 24%, transparent);
       }
       .button-outline {
-        background-color: transparent;
-        color: var(--primary-color);
-        border: 1px solid var(--divider-color);
+        background: transparent;
+        color: var(--m3-primary);
+        border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 75%, transparent);
       }
       .button-outline:hover {
-        background-color: rgba(var(--rgb-primary-color), 0.1);
+        background: var(--m3-primary-container);
       }
 
+      @keyframes ha-popup-backdrop-fade-in { from { opacity: 0; } to { opacity: 1; } }
+      @keyframes ha-popup-backdrop-fade-out { from { opacity: 1; } to { opacity: 0; } }
+      @keyframes ha-popup-dialog-in { from { opacity: 0; transform: translateY(20px) scale(0.96); } to { opacity: 1; transform: translateY(0) scale(1); } }
+      @keyframes ha-popup-dialog-out { from { opacity: 1; transform: translateY(0) scale(1); } to { opacity: 0; transform: translateY(12px) scale(0.97); } }
+      @keyframes ha-popup-sheet-in { from { transform: translateY(100%); opacity: 0.5; } to { transform: translateY(0); opacity: 1; } }
+      @keyframes ha-popup-sheet-out { from { transform: translateY(0); opacity: 1; } to { transform: translateY(100%); opacity: 0; } }
       @keyframes slideUp {
-        from {
-          opacity: 0;
-          transform: translateY(10px);
-        }
-        to {
-          opacity: 1;
-          transform: translateY(0);
-        }
+        from { opacity: 0; transform: translateY(10px); }
+        to { opacity: 1; transform: translateY(0); }
       }
       @keyframes fadeIn {
-        from {
-          opacity: 0;
-        }
-        to {
-          opacity: 1;
-        }
+        from { opacity: 0; }
+        to { opacity: 1; }
       }
       @keyframes pulseWarning {
-        0%,
-        100% {
-          opacity: 1;
-          transform: scale(1);
-        }
-        50% {
-          opacity: 0.8;
-          transform: scale(0.98);
-        }
+        0%, 100% { opacity: 1; transform: scale(1); }
+        50% { opacity: 0.8; transform: scale(0.98); }
       }
       @keyframes spin {
-        from {
-          transform: rotate(0deg);
-        }
-        to {
-          transform: rotate(360deg);
+        from { transform: rotate(0deg); }
+        to { transform: rotate(360deg); }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          animation-duration: 0.01ms !important;
+          animation-iteration-count: 1 !important;
+          transition-duration: 0.01ms !important;
         }
       }
     `;
@@ -3807,22 +4367,23 @@ class PassableLockManagerCardEditor extends LitElement {
         display: block;
         box-sizing: border-box;
         width: 100%;
+        font-family: var(--ha-font-family-body, var(--font-family, inherit));
       }
       .editor-container {
-        padding: 4px 0;
-        color: var(--primary-text-color);
+        padding: 8px 0;
+        color: var(--md-sys-color-on-surface, var(--primary-text-color));
         display: flex;
         flex-direction: column;
-        gap: 16px;
+        gap: 14px;
         box-sizing: border-box;
         width: 100%;
         overflow: hidden;
       }
       .editor-section {
-        border: 1px solid var(--divider-color, #e0e0e0);
-        border-radius: 8px;
+        border: 1px solid var(--md-sys-color-outline-variant, var(--divider-color, rgba(128, 128, 128, 0.18)));
+        border-radius: var(--md-sys-shape-corner-large, 16px);
         overflow: hidden;
-        background-color: var(--card-background-color, #fff);
+        background: var(--md-sys-color-surface-container, rgba(128, 128, 128, 0.08));
         box-sizing: border-box;
         width: 100%;
       }
@@ -3833,34 +4394,36 @@ class PassableLockManagerCardEditor extends LitElement {
         align-items: center;
         cursor: pointer;
         user-select: none;
-        background-color: var(--secondary-background-color, #f5f5f5);
+        background: var(--md-sys-color-surface-container-high, rgba(128, 128, 128, 0.12));
         border-bottom: 1px solid transparent;
         box-sizing: border-box;
       }
       .editor-section-header.open {
-        border-bottom-color: var(--divider-color, #e0e0e0);
+        border-bottom-color: var(--md-sys-color-outline-variant, var(--divider-color, rgba(128, 128, 128, 0.18)));
       }
       .section-title {
         display: flex;
         align-items: center;
         gap: 8px;
-        font-size: 14px;
+        font-family: var(--ha-font-family-heading, var(--font-family, inherit));
+        font-size: 0.95rem;
         font-weight: 600;
+        color: var(--md-sys-color-on-surface, var(--primary-text-color));
       }
       .section-body {
-        padding: 16px;
+        padding: 14px;
         display: flex;
         flex-direction: column;
-        gap: 16px;
+        gap: 14px;
         box-sizing: border-box;
         width: 100%;
       }
       .lock-item-card {
-        border: 1px solid var(--divider-color, #e0e0e0);
-        border-radius: 8px;
+        border: 1px solid var(--md-sys-color-outline-variant, var(--divider-color, rgba(128, 128, 128, 0.18)));
+        border-radius: var(--md-sys-shape-corner-medium, 12px);
         padding: 12px;
         margin-bottom: 8px;
-        background-color: var(--secondary-background-color, #fafafa);
+        background: var(--md-sys-color-surface-container-high, rgba(128, 128, 128, 0.08));
         box-sizing: border-box;
         width: 100%;
         overflow: hidden;
@@ -3874,6 +4437,7 @@ class PassableLockManagerCardEditor extends LitElement {
       .lock-item-title {
         font-weight: 600;
         font-size: 13px;
+        color: var(--md-sys-color-on-surface, var(--primary-text-color));
       }
       .lock-item-actions {
         display: flex;
@@ -3882,32 +4446,38 @@ class PassableLockManagerCardEditor extends LitElement {
       }
       .delete-btn {
         cursor: pointer;
-        color: var(--error-color, #f44336);
-        padding: 4px;
+        color: var(--md-sys-color-error, var(--error-color, #dc2626));
+        padding: 6px;
       }
       .add-button {
         display: flex;
         align-items: center;
         gap: 6px;
-        background-color: transparent;
-        color: var(--primary-color, #2196f3);
-        border: 1px dashed var(--primary-color, #2196f3);
-        border-radius: 8px;
+        background: transparent;
+        color: var(--md-sys-color-primary, var(--primary-color));
+        border: 1px dashed var(--md-sys-color-primary, var(--primary-color));
+        border-radius: var(--m3-radius-full, 9999px);
         padding: 10px;
+        min-height: 40px;
         width: 100%;
         cursor: pointer;
         justify-content: center;
+        font-family: inherit;
         font-weight: 600;
         font-size: 13px;
-        transition: background-color 0.2s;
+        transition: background var(--md-sys-motion-expressive-effects-fast, 150ms ease);
         box-sizing: border-box;
       }
       .add-button:hover {
-        background-color: rgba(var(--rgb-primary-color, 33, 150, 243), 0.08);
+        background: var(--md-sys-color-primary-container, color-mix(in srgb, var(--primary-color, #03a9f4) 14%, transparent));
+      }
+      .add-button:focus-visible {
+        outline: var(--wa-focus-ring, 3px solid var(--md-sys-color-secondary, var(--primary-color)));
+        outline-offset: 2px;
       }
       .help-text {
         font-size: 12px;
-        color: var(--secondary-text-color, #757575);
+        color: var(--md-sys-color-on-surface-variant, var(--secondary-text-color));
         margin: 0;
       }
       ha-selector {

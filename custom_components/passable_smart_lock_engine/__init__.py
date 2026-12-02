@@ -32,6 +32,7 @@ from .const import (
     SERVICE_MANAGE_LOCK_CODES,
     SERVICE_SET_CODE,
     SERVICE_SYNC_LOCKS,
+    VERSION,
 )
 from .engine import PassableLockEngine, SIGNAL_SLOT_UPDATED
 from .websocket import async_register_websocket_api
@@ -97,16 +98,25 @@ async def _async_register_lovelace_resource(hass: HomeAssistant) -> None:
         if not resources.loaded:
             await resources.async_load()
 
-        # Check if already registered
+        url_path = f"{FRONTEND_URL_PATH}?v={VERSION}"
         for item in resources.async_items():
-            if item.get("url") == FRONTEND_URL_PATH:
+            existing_url = item.get("url", "")
+            if existing_url == url_path:
+                return
+            if existing_url.startswith(FRONTEND_URL_PATH):
+                res_id = item.get("id")
+                if res_id:
+                    await resources.async_update_item(
+                        res_id, {"res_type": "module", "url": url_path}
+                    )
+                    _LOGGER.info("Updated Lovelace resource URL to %s", url_path)
                 return
 
         # Register resource
         await resources.async_create_item(
-            {"res_type": "module", "url": FRONTEND_URL_PATH}
+            {"res_type": "module", "url": url_path}
         )
-        _LOGGER.info("Registered Lovelace resource: %s", FRONTEND_URL_PATH)
+        _LOGGER.info("Registered Lovelace resource: %s", url_path)
     except Exception as err:
         _LOGGER.debug("Could not auto-register Lovelace resource: %s", err)
 
