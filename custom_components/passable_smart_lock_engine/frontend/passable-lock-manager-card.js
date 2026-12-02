@@ -1,4 +1,4 @@
-const CARD_VERSION = "1.3.0";
+const CARD_VERSION = "1.4.0";
 
 const LitElement = Object.getPrototypeOf(
   customElements.get("ha-panel-lovelace") ||
@@ -15,309 +15,35 @@ console.info(
   "color: #0284c7; background: #e0f2fe; font-weight: bold; padding: 2px 6px; border-radius: 0 4px 4px 0;"
 );
 
-// --- INLINE ICONS (Extracted from Lucide & MDI) ---
+// --- UNIFIED MDI ICONS (<ha-icon>) ---
+const _haIcon = (icon, size) =>
+  html`<ha-icon
+    icon=${icon}
+    style="--mdc-icon-size: ${size}px; width: ${size}px; height: ${size}px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;"
+  ></ha-icon>`;
+
 const Icons = {
-  Lock: html`<svg
-    xmlns="http://www.w3.org/2000/svg"
-    width="20"
-    height="20"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="2"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  >
-    <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
-    <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-  </svg>`,
-  Bell: html`<svg
-    xmlns="http://www.w3.org/2000/svg"
-    width="20"
-    height="20"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="2"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  >
-    <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
-    <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
-  </svg>`,
-  Unlock: html`<svg
-    xmlns="http://www.w3.org/2000/svg"
-    width="20"
-    height="20"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="2"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  >
-    <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
-    <path d="M7 11V7a5 5 0 0 1 9.9-1" />
-  </svg>`,
-  Door: html`<svg
-    xmlns="http://www.w3.org/2000/svg"
-    width="20"
-    height="20"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="2"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  >
-    <path d="M18 20V6a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v14" />
-    <path d="M2 20h20" />
-    <path d="M14 12v.01" />
-  </svg>`,
-  Battery: html`<svg
-    xmlns="http://www.w3.org/2000/svg"
-    width="14"
-    height="14"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="2"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  >
-    <rect width="16" height="10" x="2" y="7" rx="2" ry="2" />
-    <line x1="22" x2="22" y1="11" y2="13" />
-  </svg>`,
-  AlertTriangle: html`<svg
-    xmlns="http://www.w3.org/2000/svg"
-    width="16"
-    height="16"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="2"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  >
-    <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
-    <line x1="12" x2="12" y1="9" y2="13" />
-    <line x1="12" x2="12.01" y1="17" y2="17" />
-  </svg>`,
-  User: html`<svg
-    xmlns="http://www.w3.org/2000/svg"
-    width="20"
-    height="20"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="2"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  >
-    <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
-    <circle cx="12" cy="7" r="4" />
-  </svg>`,
-  Clock: html`<svg
-    xmlns="http://www.w3.org/2000/svg"
-    width="12"
-    height="12"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="2"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  >
-    <circle cx="12" cy="12" r="10" />
-    <polyline points="12 6 12 12 16 14" />
-  </svg>`,
-  ClockLg: html`<svg
-    xmlns="http://www.w3.org/2000/svg"
-    width="18"
-    height="18"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="2"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  >
-    <circle cx="12" cy="12" r="10" />
-    <polyline points="12 6 12 12 16 14" />
-  </svg>`,
-  History: html`<svg
-    xmlns="http://www.w3.org/2000/svg"
-    width="16"
-    height="16"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="2"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  >
-    <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-    <path d="M3 3v5h5" />
-    <polyline points="12 7 12 12 15 15" />
-  </svg>`,
-  Trash2: html`<svg
-    xmlns="http://www.w3.org/2000/svg"
-    width="18"
-    height="18"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="2"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  >
-    <path d="M3 6h18" />
-    <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
-    <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
-    <line x1="10" x2="10" y1="11" y2="17" />
-    <line x1="14" x2="14" y1="11" y2="17" />
-  </svg>`,
-  RefreshCw: html`<svg
-    xmlns="http://www.w3.org/2000/svg"
-    width="14"
-    height="14"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="2"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  >
-    <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-    <path d="M3 3v5h5" />
-  </svg>`,
-  Save: html`<svg
-    xmlns="http://www.w3.org/2000/svg"
-    width="18"
-    height="18"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="2"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  >
-    <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
-    <polyline points="17 21 17 13 7 13 7 21" />
-    <polyline points="7 3 7 8 15 8" />
-  </svg>`,
-  ArrowLeft: html`<svg
-    xmlns="http://www.w3.org/2000/svg"
-    width="24"
-    height="24"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="2"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  >
-    <path d="m12 19-7-7 7-7" />
-    <path d="M19 12H5" />
-  </svg>`,
-  Key: html`<svg
-    xmlns="http://www.w3.org/2000/svg"
-    width="14"
-    height="14"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="2"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  >
-    <path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4" />
-    <path d="m21 2-9.6 9.6" />
-    <circle cx="7.5" cy="15.5" r="5.5" />
-  </svg>`,
-  ShieldAlert: html`<svg
-    xmlns="http://www.w3.org/2000/svg"
-    width="24"
-    height="24"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="2"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  >
-    <path d="M20 13c0 5-3.5 9.5-8 11-4.5-1.5-8-6-8-11V5l8-3 8 3v8Z" />
-    <path d="M12 8v4" />
-    <path d="M12 16h.01" />
-  </svg>`,
-  Calendar: html`<svg
-    xmlns="http://www.w3.org/2000/svg"
-    width="18"
-    height="18"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="2"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  >
-    <path d="M8 2v4" />
-    <path d="M16 2v4" />
-    <rect width="18" height="18" x="3" y="4" rx="2" />
-    <path d="M3 10h18" />
-  </svg>`,
-  ChevronDown: html`<svg
-    xmlns="http://www.w3.org/2000/svg"
-    width="18"
-    height="18"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="2"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  >
-    <path d="m6 9 6 6 6-6" />
-  </svg>`,
-  ChevronUp: html`<svg
-    xmlns="http://www.w3.org/2000/svg"
-    width="18"
-    height="18"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="2"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  >
-    <path d="m18 15-6-6-6 6" />
-  </svg>`,
-  Play: html`<svg
-    xmlns="http://www.w3.org/2000/svg"
-    width="16"
-    height="16"
-    viewBox="0 0 24 24"
-    fill="currentColor"
-    stroke="currentColor"
-    stroke-width="2"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  >
-    <polygon points="5 3 19 12 5 21 5 3" />
-  </svg>`,
-  Check: html`<svg
-    xmlns="http://www.w3.org/2000/svg"
-    width="16"
-    height="16"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="2.5"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  >
-    <polyline points="20 6 9 17 4 12" />
-  </svg>`,
+  Lock: _haIcon("mdi:lock-outline", 20),
+  Bell: _haIcon("mdi:bell-outline", 20),
+  Unlock: _haIcon("mdi:lock-open-variant-outline", 20),
+  Door: _haIcon("mdi:door", 20),
+  Battery: _haIcon("mdi:battery", 14),
+  AlertTriangle: _haIcon("mdi:alert-outline", 16),
+  User: _haIcon("mdi:account-outline", 20),
+  Clock: _haIcon("mdi:clock-outline", 12),
+  ClockLg: _haIcon("mdi:clock-outline", 18),
+  History: _haIcon("mdi:history", 16),
+  Trash2: _haIcon("mdi:trash-can-outline", 18),
+  RefreshCw: _haIcon("mdi:refresh", 14),
+  Save: _haIcon("mdi:content-save-outline", 18),
+  ArrowLeft: _haIcon("mdi:arrow-left", 24),
+  Key: _haIcon("mdi:key-outline", 14),
+  ShieldAlert: _haIcon("mdi:shield-alert-outline", 24),
+  Calendar: _haIcon("mdi:calendar-outline", 18),
+  ChevronDown: _haIcon("mdi:chevron-down", 18),
+  ChevronUp: _haIcon("mdi:chevron-up", 18),
+  Play: _haIcon("mdi:play", 16),
+  Check: _haIcon("mdi:check", 16),
 };
 
 class PassableLockManagerCard extends LitElement {
@@ -1651,6 +1377,7 @@ class PassableLockManagerCard extends LitElement {
                             @click=${() => this._lockAllDoors(locks)}
                             title="Lock all doors"
                           >
+                            <ha-ripple></ha-ripple>
                             ${Icons.Lock} Lock All
                           </button>
                         `
@@ -1788,6 +1515,7 @@ class PassableLockManagerCard extends LitElement {
             @click=${() => this._toggleLock(lockEntity, state)}
             ?disabled=${isLocking || isUnlocking}
           >
+            <ha-ripple></ha-ripple>
             <div class="btn-icon">${isLocked ? Icons.Lock : Icons.Unlock}</div>
             <div class="btn-text">
               <span class="btn-action-label"
@@ -1830,6 +1558,7 @@ class PassableLockManagerCard extends LitElement {
               @click=${() => this._fetchActivityData()}
               title="Refresh activity history"
             >
+              <ha-ripple></ha-ripple>
               ${Icons.RefreshCw}
             </button>
 
@@ -1838,6 +1567,7 @@ class PassableLockManagerCard extends LitElement {
                 class="filter-pill ${filter === "all" ? "active" : ""}"
                 @click=${() => (this._selectedTimelineFilter = "all")}
               >
+                <ha-ripple></ha-ripple>
                 All Doors
               </button>
               ${locks.map((l) => {
@@ -1850,6 +1580,7 @@ class PassableLockManagerCard extends LitElement {
                     class="filter-pill ${filter === l.entity ? "active" : ""}"
                     @click=${() => (this._selectedTimelineFilter = l.entity)}
                   >
+                    <ha-ripple></ha-ripple>
                     ${name}
                   </button>
                 `;
@@ -1910,6 +1641,7 @@ class PassableLockManagerCard extends LitElement {
           @click=${() =>
             (this._expandedRecentActivity = !this._expandedRecentActivity)}
         >
+          <ha-ripple></ha-ripple>
           <div class="expand-bar-left">
             <span class="expand-chevron"
               >${isExpanded ? Icons.ChevronUp : Icons.ChevronDown}</span
@@ -2032,6 +1764,7 @@ class PassableLockManagerCard extends LitElement {
               @click=${this._handleSyncLocks}
               title="Sync active codes across all locks"
             >
+              <ha-ripple></ha-ripple>
               ${Icons.RefreshCw} Sync Locks
             </button>
             <div class="slots-badge-counter">
@@ -2053,6 +1786,7 @@ class PassableLockManagerCard extends LitElement {
                 @click=${() =>
                   (this._expandedInactive = !this._expandedInactive)}
               >
+                <ha-ripple></ha-ripple>
                 ${this._expandedInactive ? Icons.ChevronUp : Icons.ChevronDown}
                 <span>
                   ${this._expandedInactive
@@ -2107,6 +1841,7 @@ class PassableLockManagerCard extends LitElement {
         style="animation-delay: ${index * 0.04}s"
         @click=${() => this._openEdit(slot)}
       >
+        <ha-ripple></ha-ripple>
         <div class="card-header">
           <div class="icon-box ${enabled ? "active" : ""}">
             ${enabled ? Icons.User : Icons.Lock}
@@ -2191,6 +1926,7 @@ class PassableLockManagerCard extends LitElement {
                 aria-label="Close"
                 title="Close"
               >
+                <ha-ripple></ha-ripple>
                 <ha-icon icon="mdi:close"></ha-icon>
               </button>
               <div class="icon-box active circle">${slot}</div>
@@ -2209,6 +1945,7 @@ class PassableLockManagerCard extends LitElement {
                 class="header-save-btn"
                 @click=${() => this._handleSave(null)}
               >
+                <ha-ripple></ha-ripple>
                 ${Icons.Save}
                 <span>Save</span>
               </button>
@@ -2243,10 +1980,10 @@ class PassableLockManagerCard extends LitElement {
                   </div>
                 </div>
                 <button
-                  class="button-outline"
-                  style="flex: 0 0 auto; width: auto; white-space: nowrap; height: 28px; border-radius: 14px; padding: 0 12px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: var(--error-color, #f44336); border-color: rgba(var(--rgb-error-color, 244, 67, 54), 0.4);"
+                  class="button-outline timer-cancel-chip"
                   @click=${() => this._handleSave(false)}
                 >
+                  <ha-ripple></ha-ripple>
                   Cancel Timer
                 </button>
               </div>
@@ -2286,6 +2023,7 @@ class PassableLockManagerCard extends LitElement {
                 @click=${this._handleGenerate}
                 title="Generate random PIN"
               >
+                <ha-ripple></ha-ripple>
                 ${Icons.RefreshCw}
               </button>
             </div>
@@ -2297,6 +2035,7 @@ class PassableLockManagerCard extends LitElement {
               class="toggle-row"
               @click=${() => (this._localEnabled = !this._localEnabled)}
             >
+              <ha-ripple></ha-ripple>
               <div class="toggle-info">
                 <div
                   style="color: ${this._localEnabled
@@ -2319,6 +2058,7 @@ class PassableLockManagerCard extends LitElement {
               class="toggle-row"
               @click=${() => (this._localGuest = !this._localGuest)}
             >
+              <ha-ripple></ha-ripple>
               <div class="toggle-info">
                 <div
                   style="color: ${this._localGuest
@@ -2343,6 +2083,7 @@ class PassableLockManagerCard extends LitElement {
               class="toggle-row no-border"
               @click=${() => (this._localNotifyOnActive = !this._localNotifyOnActive)}
             >
+              <ha-ripple></ha-ripple>
               <div class="toggle-info">
                 <div
                   style="color: ${this._localNotifyOnActive
@@ -2388,10 +2129,10 @@ class PassableLockManagerCard extends LitElement {
                         </div>
                       </div>
                       <button
-                        class="button-outline"
-                        style="flex: 0 0 auto; width: auto; white-space: nowrap; height: 28px; border-radius: 14px; padding: 0 12px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: var(--error-color, #f44336); border-color: rgba(var(--rgb-error-color, 244, 67, 54), 0.4);"
+                        class="button-outline timer-cancel-chip"
                         @click=${() => this._handleSave(false)}
                       >
+                        <ha-ripple></ha-ripple>
                         Cancel
                       </button>
                     </div>
@@ -2400,7 +2141,7 @@ class PassableLockManagerCard extends LitElement {
 
               <div style="margin-bottom: 12px;">
                 <label class="input-label" style="margin-bottom: 6px; display: block;">Quick Presets</label>
-                <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                <div class="connected-btn-group presets-group">
                   ${[
                     { label: "15m", val: 15, unit: "minutes" },
                     { label: "30m", val: 30, unit: "minutes" },
@@ -2413,14 +2154,14 @@ class PassableLockManagerCard extends LitElement {
                     (p) => html`
                       <button
                         type="button"
-                        class="button-outline"
-                        style="padding: 4px 10px; font-size: 12px; border-radius: var(--m3-radius-full); ${this._localDuration === p.val && this._localDurationUnit === p.unit ? "background: var(--m3-primary); color: var(--m3-on-primary); border-color: var(--m3-primary);" : ""}"
+                        class="connected-btn preset-btn ${this._localDuration === p.val && this._localDurationUnit === p.unit ? "active" : ""}"
                         @click=${() => {
                           this._localDuration = p.val;
                           this._localDurationUnit = p.unit;
                           this.requestUpdate();
                         }}
                       >
+                        <ha-ripple></ha-ripple>
                         ${p.label}
                       </button>
                     `
@@ -2484,6 +2225,7 @@ class PassableLockManagerCard extends LitElement {
                     this._handleSave(true);
                   }}
                 >
+                  <ha-ripple></ha-ripple>
                   ${Icons.Play}
                   <span style="margin-left:8px"
                     >${isTimerActive ? "Restart Timer & Push to Lock" : "Start Timer & Push to Lock"}</span
@@ -2496,6 +2238,7 @@ class PassableLockManagerCard extends LitElement {
                         style="color: var(--error-color, #f44336); border-color: rgba(244,67,54,0.4);"
                         @click=${() => this._handleSave(false)}
                       >
+                        <ha-ripple></ha-ripple>
                         Cancel Timer
                       </button>
                     `
@@ -2515,6 +2258,7 @@ class PassableLockManagerCard extends LitElement {
                 @click=${() =>
                   (this._localSchedEnabled = !this._localSchedEnabled)}
               >
+                <ha-ripple></ha-ripple>
                 <div class="toggle-title">Enable Schedule</div>
                 <div
                   class="toggle-switch ${this._localSchedEnabled ? "active" : ""}"
@@ -2527,23 +2271,22 @@ class PassableLockManagerCard extends LitElement {
 
               <div class="input-group" style="margin-top: 14px; opacity: ${this._localSchedEnabled ? "1" : "0.5"}">
                 <label class="input-label">Recurrence</label>
-                <div style="display: flex; gap: 8px;">
+                <div class="connected-btn-group">
                   <button
                     type="button"
-                    class="button-outline"
-                    style="flex: 1; padding: 6px 12px; font-size: 13px; font-weight: 500; border-radius: var(--m3-radius-sm); ${this._localSchedRecurrence !== "biweekly" ? "background: var(--m3-primary); color: var(--m3-on-primary); border-color: var(--m3-primary);" : ""}"
+                    class="connected-btn ${this._localSchedRecurrence !== "biweekly" ? "active" : ""}"
                     ?disabled=${!this._localSchedEnabled}
                     @click=${() => {
                       this._localSchedRecurrence = "weekly";
                       this.requestUpdate();
                     }}
                   >
+                    <ha-ripple></ha-ripple>
                     Every Week
                   </button>
                   <button
                     type="button"
-                    class="button-outline"
-                    style="flex: 1; padding: 6px 12px; font-size: 13px; font-weight: 500; border-radius: var(--m3-radius-sm); ${this._localSchedRecurrence === "biweekly" ? "background: var(--m3-primary); color: var(--m3-on-primary); border-color: var(--m3-primary);" : ""}"
+                    class="connected-btn ${this._localSchedRecurrence === "biweekly" ? "active" : ""}"
                     ?disabled=${!this._localSchedEnabled}
                     @click=${() => {
                       this._localSchedRecurrence = "biweekly";
@@ -2553,6 +2296,7 @@ class PassableLockManagerCard extends LitElement {
                       this.requestUpdate();
                     }}
                   >
+                    <ha-ripple></ha-ripple>
                     Every 2 Weeks
                   </button>
                 </div>
@@ -2562,29 +2306,29 @@ class PassableLockManagerCard extends LitElement {
                 ? html`
                     <div class="input-group" style="margin-top: 10px; opacity: ${this._localSchedEnabled ? "1" : "0.5"}">
                       <label class="input-label">Bi-weekly Cycle</label>
-                      <div style="display: flex; gap: 8px;">
+                      <div class="connected-btn-group">
                         <button
                           type="button"
-                          class="button-outline"
-                          style="flex: 1; padding: 6px 12px; font-size: 12px; border-radius: 8px; ${this._isBiweeklyActiveThisWeek(this._localSchedAnchorDate) ? "background: rgba(var(--rgb-primary-color, 33, 150, 243), 0.15); color: var(--primary-color, #2196f3); border-color: var(--primary-color, #2196f3); font-weight: 600;" : ""}"
+                          class="connected-btn ${this._isBiweeklyActiveThisWeek(this._localSchedAnchorDate) ? "active" : ""}"
                           ?disabled=${!this._localSchedEnabled}
                           @click=${() => {
                             this._localSchedAnchorDate = this._getMondayOfWeek(new Date(), 0);
                             this.requestUpdate();
                           }}
                         >
+                          <ha-ripple></ha-ripple>
                           ● Active This Week
                         </button>
                         <button
                           type="button"
-                          class="button-outline"
-                          style="flex: 1; padding: 6px 12px; font-size: 12px; border-radius: 8px; ${!this._isBiweeklyActiveThisWeek(this._localSchedAnchorDate) ? "background: rgba(var(--rgb-primary-color, 33, 150, 243), 0.15); color: var(--primary-color, #2196f3); border-color: var(--primary-color, #2196f3); font-weight: 600;" : ""}"
+                          class="connected-btn ${!this._isBiweeklyActiveThisWeek(this._localSchedAnchorDate) ? "active" : ""}"
                           ?disabled=${!this._localSchedEnabled}
                           @click=${() => {
                             this._localSchedAnchorDate = this._getMondayOfWeek(new Date(), 1);
                             this.requestUpdate();
                           }}
                         >
+                          <ha-ripple></ha-ripple>
                           ○ Active Next Week
                         </button>
                       </div>
@@ -2605,6 +2349,7 @@ class PassableLockManagerCard extends LitElement {
                         class="day-chip ${isSel ? "selected" : ""}"
                         @click=${() => this._toggleDay(day)}
                       >
+                        <ha-ripple></ha-ripple>
                         ${this._shortDaysList[idx]}
                       </div>
                     `;
@@ -2640,6 +2385,7 @@ class PassableLockManagerCard extends LitElement {
 
             <div class="footer-actions">
               <button type="button" class="button-danger" @click=${this._handleClear}>
+                <ha-ripple></ha-ripple>
                 ${Icons.Trash2} Delete
               </button>
               <button
@@ -2647,6 +2393,7 @@ class PassableLockManagerCard extends LitElement {
                 class="button-primary"
                 @click=${() => this._handleSave(null)}
               >
+                <ha-ripple></ha-ripple>
                 ${Icons.Save} Save
               </button>
             </div>
@@ -2676,7 +2423,7 @@ class PassableLockManagerCard extends LitElement {
               type="button"
               class="m3-btn-text"
               @click=${() => this._closeConfirmDialog()}
-            >Cancel</button>
+            ><ha-ripple></ha-ripple>Cancel</button>
             <button
               type="button"
               class="m3-btn-filled ${d.danger !== false ? "danger" : ""}"
@@ -2685,7 +2432,7 @@ class PassableLockManagerCard extends LitElement {
                 this._closeConfirmDialog();
                 if (fn) fn();
               }}
-            >${d.confirmLabel || "Confirm"}</button>
+            ><ha-ripple></ha-ripple>${d.confirmLabel || "Confirm"}</button>
           </div>
         </div>
       </div>
@@ -2700,6 +2447,7 @@ class PassableLockManagerCard extends LitElement {
           class="section-header ${isOpen ? "open" : ""}"
           @click=${() => this._toggleSection(key)}
         >
+          <ha-ripple></ha-ripple>
           <div class="section-title">
             <span style="color: var(--primary-color)">${icon}</span>
             ${title}
@@ -2737,6 +2485,7 @@ class PassableLockManagerCard extends LitElement {
         --m3-surface-highest: var(--md-sys-color-surface-container-highest, rgba(128, 128, 128, 0.16));
         --m3-on-surface: var(--md-sys-color-on-surface, var(--primary-text-color));
         --m3-on-surface-variant: var(--md-sys-color-on-surface-variant, var(--secondary-text-color));
+        --m3-outline: var(--md-sys-color-outline, var(--divider-color, rgba(128, 128, 128, 0.38)));
         --m3-outline-variant: var(--md-sys-color-outline-variant, var(--divider-color, rgba(128, 128, 128, 0.22)));
 
         /* Material 3 Accent Roles */
@@ -2889,12 +2638,14 @@ class PassableLockManagerCard extends LitElement {
         animation: pulseWarning 1.5s infinite;
       }
       .lock-all-btn {
+        position: relative;
+        overflow: hidden;
         background: var(--m3-primary);
         color: var(--m3-on-primary);
         border: none;
         border-radius: var(--m3-radius-full);
         padding: 6px 14px;
-        min-height: 34px;
+        min-height: 36px;
         font-family: inherit;
         font-size: 12px;
         font-weight: 700;
@@ -2927,7 +2678,7 @@ class PassableLockManagerCard extends LitElement {
       }
       .doors-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+        grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
         gap: 12px;
       }
       .door-card {
@@ -3041,6 +2792,8 @@ class PassableLockManagerCard extends LitElement {
         display: flex;
       }
       .door-toggle-btn {
+        position: relative;
+        overflow: hidden;
         width: 100%;
         display: flex;
         align-items: center;
@@ -3125,13 +2878,16 @@ class PassableLockManagerCard extends LitElement {
         gap: 8px;
       }
       .feed-refresh-btn {
+        position: relative;
+        overflow: hidden;
         background: var(--m3-surface-high);
         border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 60%, transparent);
         color: var(--m3-on-surface-variant);
         cursor: pointer;
         padding: 0;
-        width: 34px;
-        height: 34px;
+        width: 36px;
+        height: 36px;
+        flex-shrink: 0;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -3151,22 +2907,34 @@ class PassableLockManagerCard extends LitElement {
         animation: spin 1s linear infinite;
       }
       .timeline-filter-pills {
-        display: flex;
-        gap: 6px;
+        display: inline-flex;
+        gap: 2px;
+        background: transparent;
         flex-wrap: wrap;
+        max-width: 100%;
       }
       .filter-pill {
-        background: transparent;
+        position: relative;
+        overflow: hidden;
+        background: var(--m3-surface-high);
         border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 65%, transparent);
         color: var(--m3-on-surface-variant);
-        border-radius: var(--m3-radius-full);
-        padding: 5px 11px;
-        min-height: 30px;
+        border-radius: 8px;
+        padding: 6px 12px;
+        min-height: 34px;
         font-family: inherit;
         font-size: 11.5px;
         font-weight: 600;
         cursor: pointer;
         transition: border-radius var(--m3-spatial-fast), transform var(--m3-spatial-fast), background var(--m3-effects-fast), color var(--m3-effects-fast);
+      }
+      .filter-pill:first-child {
+        border-top-left-radius: 9999px;
+        border-bottom-left-radius: 9999px;
+      }
+      .filter-pill:last-child {
+        border-top-right-radius: 9999px;
+        border-bottom-right-radius: 9999px;
       }
       .filter-pill:hover {
         background: var(--m3-state-hover);
@@ -3179,6 +2947,7 @@ class PassableLockManagerCard extends LitElement {
         background: var(--m3-primary);
         color: var(--m3-on-primary);
         border-color: var(--m3-primary);
+        border-radius: 9999px;
       }
 
       .timeline-bar-wrapper {
@@ -3254,9 +3023,11 @@ class PassableLockManagerCard extends LitElement {
 
       /* Collapsible Recent Activity Expander Bar */
       .activity-expand-bar {
+        position: relative;
+        overflow: hidden;
         margin-top: 14px;
         padding: 9px 12px;
-        min-height: 36px;
+        min-height: 40px;
         box-sizing: border-box;
         border-radius: var(--m3-radius-sm);
         border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 55%, transparent);
@@ -3446,6 +3217,8 @@ class PassableLockManagerCard extends LitElement {
         margin: 0 2px;
       }
       .expand-toggle-btn {
+        position: relative;
+        overflow: hidden;
         width: 100%;
         margin-top: 12px;
         padding: 10px 14px;
@@ -3475,7 +3248,7 @@ class PassableLockManagerCard extends LitElement {
       /* Slot Grid */
       .grid {
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+        grid-template-columns: repeat(auto-fill, minmax(min(140px, 100%), 1fr));
         gap: 12px;
       }
       .slot-card {
@@ -3489,6 +3262,7 @@ class PassableLockManagerCard extends LitElement {
         flex-direction: column;
         min-height: 126px;
         position: relative;
+        overflow: hidden;
       }
       .slot-card:hover {
         transform: translateY(-2px);
@@ -3623,12 +3397,14 @@ class PassableLockManagerCard extends LitElement {
         border: 1px solid color-mix(in srgb, var(--m3-danger) 32%, transparent);
       }
       .sync-btn {
+        position: relative;
+        overflow: hidden;
         background: var(--m3-surface-high);
         color: var(--m3-on-surface-variant);
         border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 60%, transparent);
         border-radius: var(--m3-radius-full);
         padding: 4px 10px;
-        min-height: 30px;
+        min-height: 34px;
         font-family: inherit;
         font-size: 11.5px;
         font-weight: 600;
@@ -3725,6 +3501,8 @@ class PassableLockManagerCard extends LitElement {
         flex-shrink: 0;
       }
       .close-button {
+        position: relative;
+        overflow: hidden;
         background: transparent;
         border: none;
         width: 40px;
@@ -3752,6 +3530,8 @@ class PassableLockManagerCard extends LitElement {
         --mdc-icon-size: 20px;
       }
       .header-save-btn {
+        position: relative;
+        overflow: hidden;
         display: inline-flex;
         align-items: center;
         gap: 6px;
@@ -3816,6 +3596,8 @@ class PassableLockManagerCard extends LitElement {
         margin-top: 6px;
       }
       .m3-btn-text {
+        position: relative;
+        overflow: hidden;
         min-height: 40px;
         padding: 0 16px;
         border-radius: var(--m3-radius-full);
@@ -3831,6 +3613,8 @@ class PassableLockManagerCard extends LitElement {
       .m3-btn-text:hover { background: var(--m3-state-hover); }
       .m3-btn-text:active { border-radius: var(--m3-radius-sm); transform: scale(0.96); }
       .m3-btn-filled {
+        position: relative;
+        overflow: hidden;
         min-height: 40px;
         padding: 0 20px;
         border-radius: var(--m3-radius-full);
@@ -3921,20 +3705,25 @@ class PassableLockManagerCard extends LitElement {
       }
       .custom-input {
         width: 100%;
-        background: var(--m3-surface-highest);
+        min-height: 44px;
+        background: transparent;
         color: var(--m3-on-surface);
-        border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 70%, transparent);
-        border-radius: var(--m3-radius-md);
-        padding: 13px 14px 13px 42px;
+        border: 1px solid var(--md-sys-color-outline, var(--m3-outline));
+        border-radius: 4px;
+        padding: 10px 14px 10px 42px;
         font-family: inherit;
         font-size: 15px;
         outline: none;
         box-sizing: border-box;
-        transition: border-color var(--m3-effects-fast), background var(--m3-effects-fast);
+        transition: border-color var(--m3-effects-fast), box-shadow var(--m3-effects-fast), background var(--m3-effects-fast);
       }
       .custom-input:focus {
         border-color: var(--m3-primary);
-        background: var(--m3-surface-low);
+        box-shadow: inset 0 0 0 1px var(--m3-primary);
+        background: transparent;
+      }
+      .custom-input[type="number"] {
+        padding: 10px 14px;
       }
       .pin-input {
         font-family: monospace;
@@ -3942,6 +3731,8 @@ class PassableLockManagerCard extends LitElement {
         letter-spacing: 2px;
       }
       .icon-button {
+        position: relative;
+        overflow: hidden;
         background: var(--m3-surface-high);
         border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 65%, transparent);
         border-radius: var(--m3-radius-full);
@@ -3965,20 +3756,26 @@ class PassableLockManagerCard extends LitElement {
       }
       .custom-select {
         width: 100%;
-        background: var(--m3-surface-highest);
+        min-height: 44px;
+        background-color: transparent;
         color: var(--m3-on-surface);
-        border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 70%, transparent);
-        border-radius: var(--m3-radius-md);
-        padding: 13px 14px;
+        border: 1px solid var(--md-sys-color-outline, var(--m3-outline));
+        border-radius: 4px;
+        padding: 10px 32px 10px 14px;
         font-family: inherit;
         font-size: 15px;
         outline: none;
         appearance: none;
         box-sizing: border-box;
+        transition: border-color var(--m3-effects-fast), box-shadow var(--m3-effects-fast);
         background-image: url("data:image/svg+xml;charset=US-ASCII,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22292.4%22%20height%3D%22292.4%22%3E%3Cpath%20fill%3D%22gray%22%20d%3D%22M287%2069.4a17.6%2017.6%200%200%200-13-5.4H18.4c-5%200-9.3%201.8-12.9%205.4A17.6%2017.6%200%200%200%200%2082.2c0%205%201.8%209.3%205.4%2012.9l128%20127.9c3.6%203.6%207.8%205.4%2012.8%205.4s9.2-1.8%2012.8-5.4L287%2095c3.5-3.5%205.4-7.8%205.4-12.8%200-5-1.9-9.2-5.5-12.8z%22%2F%3E%3C%2Fsvg%3E");
         background-repeat: no-repeat;
         background-position: right 12px top 50%;
         background-size: 10px;
+      }
+      .custom-select:focus {
+        border-color: var(--m3-primary);
+        box-shadow: inset 0 0 0 1px var(--m3-primary);
       }
       .settings-list {
         border-radius: var(--m3-radius-lg);
@@ -3987,9 +3784,13 @@ class PassableLockManagerCard extends LitElement {
         overflow: hidden;
       }
       .toggle-row {
+        position: relative;
+        overflow: hidden;
         display: flex;
         justify-content: space-between;
         align-items: center;
+        gap: 12px;
+        min-height: 48px;
         padding: 12px 16px;
         background: transparent;
         cursor: pointer;
@@ -4010,6 +3811,7 @@ class PassableLockManagerCard extends LitElement {
         display: flex;
         align-items: center;
         gap: 14px;
+        min-width: 0;
       }
       .toggle-title {
         font-size: 15px;
@@ -4021,11 +3823,12 @@ class PassableLockManagerCard extends LitElement {
         color: var(--m3-on-surface-variant);
       }
 
+      /* M3 Expressive Switch (52x32 track, 2px outline off, 16->24->28 thumb spring morph) */
       .toggle-switch {
-        width: 50px;
-        height: 30px;
+        width: 52px;
+        height: 32px;
         background: var(--m3-surface-highest);
-        border: 2px solid var(--m3-outline-variant);
+        border: 2px solid var(--md-sys-color-outline, var(--m3-outline));
         border-radius: var(--m3-radius-full);
         position: relative;
         transition: background var(--m3-effects-fast), border-color var(--m3-effects-fast);
@@ -4039,19 +3842,31 @@ class PassableLockManagerCard extends LitElement {
       .toggle-knob {
         width: 16px;
         height: 16px;
-        background: var(--m3-on-surface-variant);
+        background: var(--md-sys-color-outline, var(--m3-outline));
         border-radius: var(--m3-radius-full);
         position: absolute;
         top: 50%;
-        left: 5px;
+        left: 6px;
         transform: translateY(-50%);
-        transition: all var(--m3-spatial-fast);
+        transition: width var(--m3-spatial-fast), height var(--m3-spatial-fast), left var(--m3-spatial-fast), background var(--m3-effects-fast);
       }
       .toggle-knob.active {
-        width: 22px;
-        height: 22px;
+        width: 24px;
+        height: 24px;
         background: var(--m3-on-primary);
-        left: calc(100% - 24px);
+        left: calc(100% - 26px);
+      }
+      .toggle-row:active .toggle-knob,
+      .toggle-switch:active .toggle-knob {
+        width: 28px;
+        height: 28px;
+        left: 0px;
+      }
+      .toggle-row:active .toggle-knob.active,
+      .toggle-switch:active .toggle-knob.active {
+        width: 28px;
+        height: 28px;
+        left: calc(100% - 28px);
       }
 
       .section {
@@ -4061,7 +3876,11 @@ class PassableLockManagerCard extends LitElement {
         overflow: hidden;
       }
       .section-header {
+        position: relative;
+        overflow: hidden;
         padding: 14px 16px;
+        min-height: 48px;
+        box-sizing: border-box;
         display: flex;
         justify-content: space-between;
         align-items: center;
@@ -4100,7 +3919,7 @@ class PassableLockManagerCard extends LitElement {
       }
       .inline-grid {
         display: grid;
-        grid-template-columns: 1fr 1fr;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 12px;
       }
       .time-input {
@@ -4113,9 +3932,13 @@ class PassableLockManagerCard extends LitElement {
         gap: 6px;
       }
       .day-chip {
+        position: relative;
+        overflow: hidden;
         flex: 1;
+        min-width: 0;
         aspect-ratio: 1;
         min-height: 36px;
+        max-height: 44px;
         border-radius: var(--m3-radius-full);
         display: flex;
         align-items: center;
@@ -4138,6 +3961,67 @@ class PassableLockManagerCard extends LitElement {
         border-color: var(--m3-primary);
       }
 
+      /* M3E Connected Button Groups */
+      .connected-btn-group {
+        display: flex;
+        gap: 2px;
+        background: transparent;
+        width: 100%;
+      }
+      .connected-btn-group.presets-group {
+        flex-wrap: wrap;
+      }
+      .connected-btn {
+        position: relative;
+        overflow: hidden;
+        flex: 1 1 0;
+        min-width: 0;
+        min-height: 38px;
+        padding: 6px 10px;
+        border-radius: 8px;
+        border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 70%, transparent);
+        background: var(--m3-surface-high);
+        color: var(--m3-on-surface-variant);
+        font-family: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: border-radius var(--m3-spatial-fast), transform var(--m3-spatial-fast), background var(--m3-effects-fast), color var(--m3-effects-fast), border-color var(--m3-effects-fast);
+      }
+      .presets-group .connected-btn {
+        flex: 1 1 auto;
+        min-height: 34px;
+        font-size: 12px;
+        padding: 5px 10px;
+      }
+      .connected-btn:first-child {
+        border-top-left-radius: 9999px;
+        border-bottom-left-radius: 9999px;
+      }
+      .connected-btn:last-child {
+        border-top-right-radius: 9999px;
+        border-bottom-right-radius: 9999px;
+      }
+      .connected-btn:hover:not(:disabled) {
+        background: var(--m3-state-hover);
+      }
+      .connected-btn:active:not(:disabled) {
+        transform: scale(0.96);
+      }
+      .connected-btn.active {
+        background: var(--m3-primary);
+        color: var(--m3-on-primary);
+        border-color: var(--m3-primary);
+        border-radius: 9999px;
+      }
+      .connected-btn:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
       .footer-actions {
         padding: 18px 0 4px;
         display: flex;
@@ -4146,6 +4030,8 @@ class PassableLockManagerCard extends LitElement {
       .button-primary,
       .button-danger,
       .button-outline {
+        position: relative;
+        overflow: hidden;
         padding: 10px 20px;
         min-height: 40px;
         border-radius: var(--m3-radius-full);
@@ -4159,6 +4045,35 @@ class PassableLockManagerCard extends LitElement {
         cursor: pointer;
         flex: 1;
         transition: border-radius var(--m3-spatial-fast), transform var(--m3-spatial-fast), background var(--m3-effects-fast), opacity var(--m3-effects-fast);
+      }
+      .timer-cancel-chip {
+        flex: 0 0 auto;
+        width: auto;
+        white-space: nowrap;
+        min-height: 32px;
+        height: 32px;
+        border-radius: var(--m3-radius-full);
+        padding: 0 12px;
+        font-size: 11px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+        color: var(--m3-error);
+        border-color: color-mix(in srgb, var(--m3-error) 45%, transparent);
+      }
+      @media (max-width: 400px) {
+        .day-chips {
+          gap: 4px;
+        }
+        .day-chip {
+          font-size: 12px;
+        }
+        .view {
+          padding: 12px;
+        }
+        .popup-content {
+          padding: 14px 14px 18px;
+        }
       }
       .button-primary:active,
       .button-danger:active,
