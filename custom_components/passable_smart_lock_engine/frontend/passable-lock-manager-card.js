@@ -1,4 +1,4 @@
-const CARD_VERSION = "1.4.0";
+const CARD_VERSION = "1.5.0";
 
 const LitElement = Object.getPrototypeOf(
   customElements.get("ha-panel-lovelace") ||
@@ -62,6 +62,7 @@ class PassableLockManagerCard extends LitElement {
       timeline_hours: 24,
       max_events: 10,
       default_expand_activity: false,
+      detail_mode: "expand",
       locks: [
         {
           entity: "lock.front_door",
@@ -106,6 +107,7 @@ class PassableLockManagerCard extends LitElement {
     _isNativeEngine: { state: true },
     _engineData: { state: true },
     _confirmDialog: { state: true },
+    _detailSheet: { state: true },
   };
 
   constructor() {
@@ -147,6 +149,7 @@ class PassableLockManagerCard extends LitElement {
     this._engineData = null;
     this._lastEngineFetch = 0;
     this._confirmDialog = null;
+    this._detailSheet = null;
     this._closeEditTimer = null;
     this._scrollLockedElements = null;
     this._touchStartY = undefined;
@@ -163,6 +166,8 @@ class PassableLockManagerCard extends LitElement {
           this._closeConfirmDialog();
         } else if (this._editingSlot) {
           this._closeEdit();
+        } else if (this._detailSheet) {
+          this._detailSheet = null;
         }
       }
     };
@@ -229,7 +234,10 @@ class PassableLockManagerCard extends LitElement {
       }
     }
     if (changedProperties.has("config")) {
-      if (this.config?.default_expand_activity !== undefined) {
+      if (this.config?.detail_mode === "popup") {
+        this._expandedRecentActivity = false;
+        this._expandedInactive = false;
+      } else if (this.config?.default_expand_activity !== undefined) {
         this._expandedRecentActivity = this.config.default_expand_activity;
       }
     }
@@ -252,6 +260,7 @@ class PassableLockManagerCard extends LitElement {
     if (!config) {
       throw new Error("Invalid configuration.");
     }
+    const detailMode = config.detail_mode === "popup" ? "popup" : "expand";
     this.config = {
       title: "Entry Door Locks & Access",
       subtitle: "Smart Lock Command Center",
@@ -263,7 +272,12 @@ class PassableLockManagerCard extends LitElement {
       max_events: 10,
       default_expand_activity: false,
       ...config,
+      detail_mode: detailMode,
     };
+    if (detailMode === "popup") {
+      this._expandedRecentActivity = false;
+      this._expandedInactive = false;
+    }
   }
 
   getCardSize() {
@@ -1084,6 +1098,7 @@ class PassableLockManagerCard extends LitElement {
     if (!this._canManagePins()) return;
     clearTimeout(this._closeEditTimer);
     clearTimeout(this._swipeResetTimer);
+    this._detailSheet = null;
     this._editingSlot = slot;
     this._saveError = null;
     this._lockBackgroundScroll();
@@ -1301,6 +1316,7 @@ class PassableLockManagerCard extends LitElement {
     return html`
       <ha-card class="container">
         ${this._renderMainView()}
+        ${this._detailSheet && !this._editingSlot ? this._renderDetailSheet() : ""}
         ${this._editingSlot ? this._renderEdit() : ""}
         ${this._renderConfirmDialog()}
       </ha-card>
@@ -1538,7 +1554,8 @@ class PassableLockManagerCard extends LitElement {
     const segments = this._calculateTimelineSegments();
     const axisTicks = this._getTimeAxisTicks(hours);
     const eventList = this._logbookEvents || [];
-    const isExpanded = this._expandedRecentActivity;
+    const isPopupMode = this.config?.detail_mode === "popup";
+    const isExpanded = !isPopupMode && this._expandedRecentActivity;
 
     return html`
       <div class="activity-section">
@@ -1638,8 +1655,14 @@ class PassableLockManagerCard extends LitElement {
           class="activity-expand-bar ${isExpanded ? "open" : ""}"
           role="button"
           tabindex="0"
-          @click=${() =>
-            (this._expandedRecentActivity = !this._expandedRecentActivity)}
+          @click=${() => {
+            if (isPopupMode) {
+              this._editingSlot = null;
+              this._detailSheet = "activity";
+            } else {
+              this._expandedRecentActivity = !this._expandedRecentActivity;
+            }
+          }}
         >
           <ha-ripple></ha-ripple>
           <div class="expand-bar-left">
@@ -1653,7 +1676,7 @@ class PassableLockManagerCard extends LitElement {
             </span>
           </div>
           <span class="expand-hint">
-            ${isExpanded ? "Collapse" : "View"}
+            ${isPopupMode ? "Open" : isExpanded ? "Collapse" : "View"}
           </span>
         </div>
 
@@ -1661,64 +1684,7 @@ class PassableLockManagerCard extends LitElement {
         ${isExpanded
           ? html`
               <div class="event-feed-container fade-in">
-                ${eventList.length === 0
-                  ? html`
-                      <div class="empty-feed">
-                        No lock activity recorded in the last ${hours} hours.
-                      </div>
-                    `
-                  : html`
-                      <div class="event-list-scrollable">
-                        ${eventList.map(
-                          (ev) => html`
-                            <div class="event-row">
-                              <div
-                                class="event-icon-box ${ev.actionLabel.toLowerCase()}"
-                              >
-                                ${ev.isLocked
-                                  ? Icons.Lock
-                                  : ev.isJammed
-                                  ? Icons.AlertTriangle
-                                  : Icons.Unlock}
-                              </div>
-
-                              <div class="event-details">
-                                <div class="event-top-line">
-                                  <span class="event-door-badge"
-                                    >${ev.doorName}</span
-                                  >
-                                  <span
-                                    class="event-action ${ev.actionLabel.toLowerCase()}"
-                                    >${ev.actionLabel}</span
-                                  >
-                                </div>
-                                <div class="event-sub-line">
-                                  <span class="event-actor">
-                                    ${ev.sourceIcon === "pin"
-                                      ? Icons.Key
-                                      : ev.sourceIcon === "user"
-                                      ? Icons.User
-                                      : ev.sourceIcon === "automation"
-                                      ? Icons.Clock
-                                      : Icons.Door}
-                                    ${ev.actor}
-                                  </span>
-                                </div>
-                              </div>
-
-                              <div class="event-time-box">
-                                <span class="event-time-clock"
-                                  >${ev.timeStr}</span
-                                >
-                                <span class="event-time-rel"
-                                  >${ev.relativeTime}</span
-                                >
-                              </div>
-                            </div>
-                          `
-                        )}
-                      </div>
-                    `}
+                ${this._renderEventFeed(eventList, hours)}
               </div>
             `
           : ""}
@@ -1726,9 +1692,134 @@ class PassableLockManagerCard extends LitElement {
     `;
   }
 
+  _renderEventFeed(eventList, hours) {
+    if (eventList.length === 0) {
+      return html`
+        <div class="empty-feed">
+          No lock activity recorded in the last ${hours} hours.
+        </div>
+      `;
+    }
+    return html`
+      <div class="event-list-scrollable">
+        ${eventList.map(
+          (ev) => html`
+            <div class="event-row">
+              <div class="event-icon-box ${ev.actionLabel.toLowerCase()}">
+                ${ev.isLocked
+                  ? Icons.Lock
+                  : ev.isJammed
+                  ? Icons.AlertTriangle
+                  : Icons.Unlock}
+              </div>
+
+              <div class="event-details">
+                <div class="event-top-line">
+                  <span class="event-door-badge">${ev.doorName}</span>
+                  <span class="event-action ${ev.actionLabel.toLowerCase()}"
+                    >${ev.actionLabel}</span
+                  >
+                </div>
+                <div class="event-sub-line">
+                  <span class="event-actor">
+                    ${ev.sourceIcon === "pin"
+                      ? Icons.Key
+                      : ev.sourceIcon === "user"
+                      ? Icons.User
+                      : ev.sourceIcon === "automation"
+                      ? Icons.Clock
+                      : Icons.Door}
+                    ${ev.actor}
+                  </span>
+                </div>
+              </div>
+
+              <div class="event-time-box">
+                <span class="event-time-clock">${ev.timeStr}</span>
+                <span class="event-time-rel">${ev.relativeTime}</span>
+              </div>
+            </div>
+          `
+        )}
+      </div>
+    `;
+  }
+
+  _renderDetailSheet() {
+    if (!this._detailSheet) return "";
+    const isActivity = this._detailSheet === "activity";
+    const hours = this.config?.timeline_hours || 24;
+    const eventList = this._logbookEvents || [];
+    const totalSlots = this.config?.slots || 10;
+    const inactiveSlotIndices = [];
+    if (!isActivity) {
+      for (let slot = 1; slot <= totalSlots; slot++) {
+        const slotData = this._getSlotData(slot);
+        const enabled = slotData ? Boolean(slotData.enabled) : false;
+        const timerActive = slotData ? Boolean(slotData.timer_expires_at) : false;
+        if (!enabled && !timerActive) {
+          inactiveSlotIndices.push(slot);
+        }
+      }
+    }
+    const title = isActivity
+      ? `Recent Activity (${eventList.length} Events)`
+      : `Inactive & Empty Slots (${inactiveSlotIndices.length})`;
+
+    return html`
+      <div
+        class="popup-overlay"
+        @click=${(ev) => {
+          if (ev.target === ev.currentTarget) this._detailSheet = null;
+        }}
+      >
+        <div
+          class="popup-content"
+          role="dialog"
+          aria-modal="true"
+          aria-label=${title}
+          @click=${(ev) => ev.stopPropagation()}
+        >
+          <div class="drag-handle"></div>
+          <div class="popup-header">
+            <div class="popup-header-left">
+              <button
+                type="button"
+                class="close-button"
+                @click=${() => (this._detailSheet = null)}
+                aria-label="Close"
+                title="Close"
+              >
+                <ha-ripple></ha-ripple>
+                <ha-icon icon="mdi:close"></ha-icon>
+              </button>
+              <div>
+                <h3 class="edit-title">${title}</h3>
+              </div>
+            </div>
+          </div>
+          <div class="detail-sheet-body">
+            ${isActivity
+              ? this._renderEventFeed(eventList, hours)
+              : inactiveSlotIndices.length === 0
+              ? html`<div class="empty-feed">All slots are currently active.</div>`
+              : html`
+                  <div class="grid">
+                    ${inactiveSlotIndices.map((slot, idx) =>
+                      this._renderSlotCard(slot, idx)
+                    )}
+                  </div>
+                `}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   // --- SLOTS MANAGEMENT SECTION ---
   _renderSlotsSection(totalSlots, activeSlots) {
     const collapse = this.config?.collapse_inactive_slots !== false;
+    const isPopupMode = this.config?.detail_mode === "popup";
 
     const allSlotIndices = Array.from({ length: totalSlots }, (_, i) => i + 1);
     const activeSlotIndices = [];
@@ -1746,7 +1837,7 @@ class PassableLockManagerCard extends LitElement {
     });
 
     const displaySlots =
-      !collapse || this._expandedInactive
+      !collapse || (!isPopupMode && this._expandedInactive)
         ? allSlotIndices
         : activeSlotIndices.length > 0
         ? activeSlotIndices
@@ -1783,13 +1874,19 @@ class PassableLockManagerCard extends LitElement {
           ? html`
               <button
                 class="expand-toggle-btn"
-                @click=${() =>
-                  (this._expandedInactive = !this._expandedInactive)}
+                @click=${() => {
+                  if (isPopupMode) {
+                    this._editingSlot = null;
+                    this._detailSheet = "inactive";
+                  } else {
+                    this._expandedInactive = !this._expandedInactive;
+                  }
+                }}
               >
                 <ha-ripple></ha-ripple>
-                ${this._expandedInactive ? Icons.ChevronUp : Icons.ChevronDown}
+                ${!isPopupMode && this._expandedInactive ? Icons.ChevronUp : Icons.ChevronDown}
                 <span>
-                  ${this._expandedInactive
+                  ${!isPopupMode && this._expandedInactive
                     ? "Hide Inactive & Empty Slots"
                     : `Show All Slots (${hiddenCount} Inactive / Empty)`}
                 </span>
@@ -3490,6 +3587,12 @@ class PassableLockManagerCard extends LitElement {
         gap: 10px;
         min-width: 0;
       }
+      .detail-sheet-body {
+        overflow-y: auto;
+        flex: 1;
+        min-height: 0;
+        padding: 4px 2px;
+      }
       .popup-header-sub {
         font-size: 12px;
         color: var(--m3-on-surface-variant);
@@ -4399,6 +4502,28 @@ class PassableLockManagerCardEditor extends LitElement {
         width: 100%;
         box-sizing: border-box;
       }
+      .field-col {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        width: 100%;
+      }
+      .field-label {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--md-sys-color-on-surface-variant, var(--secondary-text-color));
+      }
+      .input-select {
+        width: 100%;
+        padding: 10px 12px;
+        border-radius: 10px;
+        border: 1px solid var(--md-sys-color-outline-variant, var(--divider-color, rgba(128, 128, 128, 0.25)));
+        background: var(--md-sys-color-surface-container-highest, var(--card-background-color, #fff));
+        color: var(--md-sys-color-on-surface, var(--primary-text-color));
+        font-family: inherit;
+        font-size: 14px;
+        box-sizing: border-box;
+      }
     `;
   }
 
@@ -4452,6 +4577,19 @@ class PassableLockManagerCardEditor extends LitElement {
               @value-changed=${(e) =>
                 this._updateConfigValue("subtitle", e.detail.value)}
             ></ha-selector>
+
+            <div class="field-col">
+              <label class="field-label">Item Click Behavior</label>
+              <select
+                class="input-select"
+                .value=${this._config.detail_mode === "popup" ? "popup" : "expand"}
+                @change=${(e) =>
+                  this._updateConfigValue("detail_mode", e.target.value)}
+              >
+                <option value="expand">Expand Inline (Best for Phones)</option>
+                <option value="popup">Open Popup (Best for Wall Dashboards)</option>
+              </select>
+            </div>
           </div>
         </div>
 
