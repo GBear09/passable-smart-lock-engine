@@ -64,6 +64,7 @@ class PassableLockEngine:
         self._last_unlock_event: dict[str, Any] = {}
         self.last_activity: dict[str, Any] = {
             "door": "None",
+            "lock_entity_id": None,
             "actor": "None",
             "method": "None",
             "slot": "None",
@@ -584,17 +585,33 @@ class PassableLockEngine:
             "type": str(a_type),
         }
 
+    def _resolve_lock_entity_id(self, door: str) -> str | None:
+        """Best-effort resolution of a door friendly name to a configured lock entity_id."""
+        door_norm = door.strip().lower()
+        for lock_entity in self.locks:
+            if lock_entity.lower() == door_norm:
+                return lock_entity
+            st = self.hass.states.get(lock_entity)
+            if st and str(st.attributes.get("friendly_name", "")).strip().lower() == door_norm:
+                return lock_entity
+            slug_name = lock_entity.split(".", 1)[-1].replace("_", " ").strip().lower()
+            if slug_name == door_norm:
+                return lock_entity
+        return None
+
     async def async_handle_unlock_event(
         self,
         door: str,
         method: str,
         slot: int | str,
         alarm_type: str | None = None,
+        lock_entity_id: str | None = None,
     ) -> None:
         """Process door unlock event, update activity, and auto-activate Guest Mode."""
         now_ts = dt_util.utcnow().timestamp()
         slot_str = str(slot).strip()
         door_str = str(door).strip()
+        resolved_lock_entity = lock_entity_id or self._resolve_lock_entity_id(door_str)
 
         # Debounce: avoid duplicate processing within 3 seconds for the same door & slot
         if (
@@ -629,6 +646,7 @@ class PassableLockEngine:
 
         self.last_activity = {
             "door": door_str,
+            "lock_entity_id": resolved_lock_entity,
             "actor": actor,
             "method": method_name,
             "slot": slot_str,
@@ -636,6 +654,11 @@ class PassableLockEngine:
             "is_family": is_family,
             "is_guest": is_guest,
         }
+
+        try:
+            await self.storage.async_record_activity(self.last_activity)
+        except Exception as err:
+            _LOGGER.warning("Failed to persist lock activity history: %s", err)
 
         _LOGGER.info(
             "Door unlock detected: %s on %s by %s (Slot %s, Guest Mode: %s)",
@@ -723,6 +746,7 @@ class PassableLockEngine:
                 method=method,
                 slot=slot,
                 alarm_type=alarm_type,
+                lock_entity_id=lock_entity_id,
             )
         )
 
@@ -800,6 +824,7 @@ class PassableLockEngine:
                 method=method,
                 slot=slot,
                 alarm_type=alarm_type,
+                lock_entity_id=matched_lock,
             )
         )
 

@@ -1,4 +1,4 @@
-const CARD_VERSION = "1.5.0";
+const CARD_VERSION = "1.6.0";
 
 const LitElement = Object.getPrototypeOf(
   customElements.get("ha-panel-lovelace") ||
@@ -38,6 +38,7 @@ const Icons = {
   Save: _haIcon("mdi:content-save-outline", 18),
   ArrowLeft: _haIcon("mdi:arrow-left", 24),
   Key: _haIcon("mdi:key-outline", 14),
+  Fingerprint: _haIcon("mdi:fingerprint", 14),
   ShieldAlert: _haIcon("mdi:shield-alert-outline", 24),
   Calendar: _haIcon("mdi:calendar-outline", 18),
   ChevronDown: _haIcon("mdi:chevron-down", 18),
@@ -138,6 +139,9 @@ class PassableLockManagerCard extends LitElement {
     this._expandedInactive = false;
     this._expandedRecentActivity = false;
     this._historyData = {};
+    this._rawLogbookEvents = [];
+    this._recorderAccessEvents = [];
+    this._accessEvents = [];
     this._logbookEvents = [];
     this._selectedTimelineFilter = "all";
     this._hoveredSegment = null;
@@ -303,6 +307,13 @@ class PassableLockManagerCard extends LitElement {
       });
       if (res && res.slots) {
         this._engineData = res;
+        this._accessEvents = this._buildMergedAccessEvents();
+        if (this._rawLogbookEvents && this._rawLogbookEvents.length > 0) {
+          this._logbookEvents = this._processLogbookEvents(
+            this._rawLogbookEvents,
+            this._getNormalizedLocks()
+          );
+        }
         if (!this._isNativeEngine) {
           this._isNativeEngine = true;
           console.info(
@@ -539,6 +550,250 @@ class PassableLockManagerCard extends LitElement {
     }
   }
 
+  // --- ENGINE ACCESS EVENT HELPERS ---
+  _findAccessEventEntityId() {
+    if (!this.hass?.states) return null;
+    if (this.hass.states["event.passable_smart_lock_engine_lock_access_event"]) {
+      return "event.passable_smart_lock_engine_lock_access_event";
+    }
+    const eventMatch = Object.keys(this.hass.states).find((eid) => {
+      if (!eid.startsWith("event.")) return false;
+      const attrs = this.hass.states[eid]?.attributes;
+      return (
+        eid.includes("lock_access_event") ||
+        (Array.isArray(attrs?.event_types) &&
+          attrs.event_types.includes("keypad") &&
+          attrs.event_types.includes("biometric"))
+      );
+    });
+    if (eventMatch) return eventMatch;
+    if (this.hass.states["sensor.passable_smart_lock_engine_last_entry_action"]) {
+      return "sensor.passable_smart_lock_engine_last_entry_action";
+    }
+    return null;
+  }
+
+  _normalizeAccessRecord(raw, fallbackTime = null) {
+    if (!raw || typeof raw !== "object") return null;
+    const actor = String(raw.actor ?? "").trim();
+    const door = String(raw.door ?? "").trim();
+    if (!actor || actor === "None" || !door || door === "None") return null;
+
+    const rawTime = raw.timestamp || fallbackTime;
+    const timeMs = this._parseTimestamp(rawTime);
+    if (!timeMs) return null;
+
+    const rawMethod = String(
+      raw.method ||
+        (raw.event_type === "biometric" ? "Fingerprint" : "Keypad")
+    ).trim();
+    const rawSlot =
+      raw.slot !== undefined && raw.slot !== null && String(raw.slot) !== "None"
+        ? String(raw.slot).trim()
+        : "";
+    const lockEntityId =
+      raw.lock_entity_id && String(raw.lock_entity_id) !== "None"
+        ? String(raw.lock_entity_id).trim()
+        : null;
+
+    return {
+      lockEntityId,
+      door,
+      doorKey: door.toLowerCase(),
+      actor,
+      method: rawMethod || "Keypad",
+      slot: rawSlot,
+      timeMs,
+      isFamily: Boolean(raw.is_family),
+      isGuest: Boolean(raw.is_guest),
+    };
+  }
+
+  _parseRecorderAccessHistory(historyMap, entityId) {
+    if (!historyMap || !entityId || !Array.isArray(historyMap[entityId])) {
+      return [];
+    }
+    const parsed = [];
+    for (const item of historyMap[entityId]) {
+      const rawState = item.state !== undefined ? item.state : item.s;
+      if (
+        !rawState ||
+        rawState === "Idle" ||
+        rawState === "unknown" ||
+        rawState === "unavailable"
+      ) {
+        continue;
+      }
+      const attrs = item.attributes || item.a || {};
+      const rec = this._normalizeAccessRecord(attrs, rawState);
+      if (rec) {
+        parsed.push(rec);
+      }
+    }
+    return parsed;
+  }
+
+  _buildMergedAccessEvents() {
+    const combined = [];
+    const engineHistory = this._engineData?.activity_history;
+    if (Array.isArray(engineHistory)) {
+      for (const item of engineHistory) {
+        const rec = this._normalizeAccessRecord(item);
+        if (rec) combined.push(rec);
+      }
+    }
+    if (this._engineData?.last_activity) {
+      const rec = this._normalizeAccessRecord(this._engineData.last_activity);
+      if (rec) combined.push(rec);
+    }
+    if (Array.isArray(this._recorderAccessEvents)) {
+      for (const rec of this._recorderAccessEvents) {
+        if (rec) combined.push(rec);
+      }
+    }
+
+    // Deduplicate across engine storage and recorder replays (e.g. HA restarts)
+    const byKey = new Map();
+    for (const rec of combined) {
+      const bucket = Math.round(rec.timeMs / 2000);
+      const key = `${rec.doorKey}_${bucket}_${rec.slot}_${rec.method.toLowerCase()}`;
+      const existing = byKey.get(key);
+      if (!existing || (!existing.lockEntityId && rec.lockEntityId)) {
+        byKey.set(key, rec);
+      }
+    }
+    return Array.from(byKey.values()).sort((a, b) => b.timeMs - a.timeMs);
+  }
+
+  _getDoorMatchKeys(entityId, doorName = "") {
+    const keys = new Set();
+    if (doorName) keys.add(doorName.toLowerCase().trim());
+    const lockObj = this._getEntity(entityId);
+    const friendly = lockObj?.attributes?.friendly_name;
+    if (friendly) keys.add(String(friendly).toLowerCase().trim());
+    if (entityId) {
+      keys.add(entityId.toLowerCase().trim());
+      keys.add(entityId.replace(/^lock\./i, "").replace(/_/g, " ").toLowerCase().trim());
+    }
+    return keys;
+  }
+
+  _matchAccessEvent(entityId, doorName, timeMs, maxDeltaMs = 10000) {
+    if (!timeMs || !Array.isArray(this._accessEvents) || this._accessEvents.length === 0) {
+      return null;
+    }
+    const doorKeys = this._getDoorMatchKeys(entityId, doorName);
+    let best = null;
+    let bestDelta = maxDeltaMs + 1;
+
+    for (const ae of this._accessEvents) {
+      const doorMatches = ae.lockEntityId
+        ? ae.lockEntityId === entityId
+        : doorKeys.has(ae.doorKey);
+      if (!doorMatches) continue;
+
+      const delta = Math.abs(ae.timeMs - timeMs);
+      if (delta <= maxDeltaMs && delta < bestDelta) {
+        best = ae;
+        bestDelta = delta;
+      }
+    }
+    return best;
+  }
+
+  _formatAccessEventActor(ae) {
+    if (!ae) return null;
+    const isBiometric =
+      ae.method.toLowerCase().includes("fingerprint") ||
+      ae.method.toLowerCase().includes("biometric");
+    const slotNum =
+      ae.slot && !isNaN(parseInt(ae.slot, 10)) ? parseInt(ae.slot, 10) : null;
+
+    let displayName = (ae.actor || "").trim();
+    if (!isBiometric && slotNum !== null) {
+      const isGenericSlot =
+        !displayName ||
+        displayName.toLowerCase() === `slot ${slotNum}` ||
+        displayName.toLowerCase() === `slot #${slotNum}`;
+      if (isGenericSlot) {
+        const liveSlotName = (this._getSlotData(slotNum)?.name || "").trim();
+        if (liveSlotName && liveSlotName.toLowerCase() !== `slot ${slotNum}`) {
+          displayName = liveSlotName;
+        }
+      }
+    }
+
+    if (isBiometric) {
+      const actor =
+        slotNum !== null
+          ? `${displayName || `Biometric #${slotNum}`} · Fingerprint #${slotNum}`
+          : `${displayName || "Biometric"} · Fingerprint`;
+      return {
+        actor,
+        sourceIcon: "biometric",
+        slot: slotNum,
+        method: "Fingerprint",
+        actorName: displayName || null,
+      };
+    }
+
+    const isGeneric =
+      !displayName ||
+      (slotNum !== null &&
+        (displayName.toLowerCase() === `slot ${slotNum}` ||
+          displayName.toLowerCase() === `slot #${slotNum}`));
+    const actor =
+      slotNum !== null
+        ? isGeneric
+          ? `Keypad PIN · Slot #${slotNum}`
+          : `${displayName} · Slot #${slotNum}`
+        : displayName || "Keypad PIN";
+
+    return {
+      actor,
+      sourceIcon: "pin",
+      slot: slotNum,
+      method: "Keypad",
+      actorName: isGeneric ? null : displayName,
+    };
+  }
+
+  _renderActorIcon(sourceIcon, size = 14) {
+    const iconName =
+      sourceIcon === "pin"
+        ? "mdi:key-outline"
+        : sourceIcon === "biometric"
+        ? "mdi:fingerprint"
+        : sourceIcon === "user"
+        ? "mdi:account-outline"
+        : sourceIcon === "automation"
+        ? "mdi:clock-outline"
+        : "mdi:door";
+    return _haIcon(iconName, size);
+  }
+
+  _getSelectedDoorName(locks) {
+    const filter = this._selectedTimelineFilter || "all";
+    if (filter === "all") return null;
+    const matched = locks.find((l) => l.entity === filter);
+    return (
+      matched?.name ||
+      this._getEntity(filter)?.attributes?.friendly_name ||
+      filter.replace("lock.", "").replace(/_/g, " ")
+    );
+  }
+
+  _getFilteredEvents() {
+    const allEvents = this._logbookEvents || [];
+    const filter = this._selectedTimelineFilter || "all";
+    const filtered =
+      filter === "all"
+        ? allEvents
+        : allEvents.filter((ev) => ev.entity_id === filter);
+    const maxEvents = this.config?.max_events || 10;
+    return filtered.slice(0, maxEvents);
+  }
+
   // --- WEBSOCKET ACTIVITY & LOGBOOK FETCHING ---
   async _fetchActivityData() {
     if (!this.hass || this._isFetchingActivity) return;
@@ -550,6 +805,7 @@ class PassableLockManagerCard extends LitElement {
     this._lastFetchTime = Date.now();
     const hours = this.config?.timeline_hours || 24;
     const startTime = new Date(Date.now() - hours * 3600 * 1000).toISOString();
+    const accessEntityId = this._findAccessEventEntityId();
 
     try {
       // 1. Fetch State History for Continuous Timeline Bar
@@ -568,15 +824,37 @@ class PassableLockManagerCard extends LitElement {
         entity_ids: lockEntities,
       });
 
-      const [historyData, logbookData] = await Promise.all([
+      // 3. Fetch Engine Access Event History (Keypad PIN Slots & Biometric Unlocks)
+      const accessHistoryPromise = accessEntityId
+        ? this.hass.callWS({
+            type: "history/history_during_period",
+            start_time: startTime,
+            entity_ids: [accessEntityId],
+            minimal_response: false,
+            no_attributes: false,
+            significant_changes_only: true,
+          })
+        : Promise.resolve(null);
+
+      const [historyData, logbookData, accessHistoryData] = await Promise.all([
         historyPromise.catch(() => null),
         logbookPromise.catch(() => null),
+        accessHistoryPromise.catch(() => null),
       ]);
 
       if (historyData) {
         this._historyData = historyData;
       }
+      if (accessHistoryData && accessEntityId) {
+        this._recorderAccessEvents = this._parseRecorderAccessHistory(
+          accessHistoryData,
+          accessEntityId
+        );
+      }
+      this._accessEvents = this._buildMergedAccessEvents();
+
       if (logbookData) {
+        this._rawLogbookEvents = logbookData;
         this._logbookEvents = this._processLogbookEvents(logbookData, locks);
       }
     } catch (err) {
@@ -610,7 +888,9 @@ class PassableLockManagerCard extends LitElement {
         (rawMsg.includes("locked") && !rawMsg.includes("unlocked"));
       const isJammed =
         rawState === "jammed" || rawMsg.includes("jammed");
-      const isUnlocked = !isLocked && !isJammed;
+      const isUnavailable =
+        rawState === "unavailable" || rawState === "unknown";
+      const isUnlocked = !isLocked && !isJammed && !isUnavailable;
 
       const rawWhen = ev.when;
       const timeMs = this._parseTimestamp(rawWhen);
@@ -619,24 +899,44 @@ class PassableLockManagerCard extends LitElement {
       // Identity Resolution
       let actor = "";
       let sourceIcon = "manual";
+      let slot = null;
+      let method = null;
 
-      // 1. PIN Slot Match
-      const slotMatch =
-        rawMsg.match(/slot\s*(\d+)/i) ||
-        rawMsg.match(/code\s*slot\s*(\d+)/i) ||
-        rawMsg.match(/pin\s*(\d+)/i) ||
-        rawMsg.match(/user\s*code\s*(\d+)/i);
-
-      if (slotMatch && slotMatch[1]) {
-        const slotNum = parseInt(slotMatch[1], 10);
-        const slotData = this._getSlotData(slotNum);
-        const slotName = slotData?.name;
-        if (slotName) {
-          actor = `${slotName} (Slot #${slotNum})`;
-        } else {
-          actor = `PIN Code (Slot #${slotNum})`;
+      // 0. Correlate with Passable Smart Lock Engine Access Events (Keypad PIN / Fingerprint)
+      if (isUnlocked) {
+        const matchedAccess = this._matchAccessEvent(entityId, doorName, timeMs, 10000);
+        if (matchedAccess) {
+          const formatted = this._formatAccessEventActor(matchedAccess);
+          if (formatted) {
+            actor = formatted.actor;
+            sourceIcon = formatted.sourceIcon;
+            slot = formatted.slot;
+            method = formatted.method;
+          }
         }
-        sourceIcon = "pin";
+      }
+
+      // 1. PIN Slot Match from logbook message
+      if (!actor) {
+        const slotMatch =
+          rawMsg.match(/slot\s*(\d+)/i) ||
+          rawMsg.match(/code\s*slot\s*(\d+)/i) ||
+          rawMsg.match(/pin\s*(\d+)/i) ||
+          rawMsg.match(/user\s*code\s*(\d+)/i);
+
+        if (slotMatch && slotMatch[1]) {
+          const slotNum = parseInt(slotMatch[1], 10);
+          const slotData = this._getSlotData(slotNum);
+          const slotName = slotData?.name;
+          if (slotName && slotName.toLowerCase() !== `slot ${slotNum}`) {
+            actor = `${slotName} · Slot #${slotNum}`;
+          } else {
+            actor = `Keypad PIN · Slot #${slotNum}`;
+          }
+          sourceIcon = "pin";
+          slot = slotNum;
+          method = "Keypad";
+        }
       }
 
       // 2. Context Name
@@ -683,6 +983,9 @@ class PassableLockManagerCard extends LitElement {
         } else if (rawMsg.includes("auto") || rawMsg.includes("schedule")) {
           actor = "Automation";
           sourceIcon = "automation";
+        } else if (isUnavailable) {
+          actor = "Connection Event";
+          sourceIcon = "automation";
         } else {
           actor = "Manual / Physical Key";
           sourceIcon = "manual";
@@ -696,9 +999,17 @@ class PassableLockManagerCard extends LitElement {
         isLocked,
         isUnlocked,
         isJammed,
-        actionLabel: isJammed ? "Jammed" : isLocked ? "Locked" : "Unlocked",
+        actionLabel: isJammed
+          ? "Jammed"
+          : isLocked
+          ? "Locked"
+          : isUnavailable
+          ? rawState.charAt(0).toUpperCase() + rawState.slice(1)
+          : "Unlocked",
         actor,
         sourceIcon,
+        slot,
+        method,
         when,
         timeStr: when.toLocaleTimeString([], {
           hour: "numeric",
@@ -709,8 +1020,77 @@ class PassableLockManagerCard extends LitElement {
     });
 
     processed.sort((a, b) => b.when.getTime() - a.when.getTime());
-    const maxEvents = this.config?.max_events || 10;
-    return processed.slice(0, maxEvents);
+    return processed;
+  }
+
+  _findSegmentEventInfo(targetEntities, state, startTimeMs) {
+    if (!startTimeMs || !Array.isArray(targetEntities) || targetEntities.length === 0) {
+      return null;
+    }
+    const maxDeltaMs = 15000;
+    let bestEv = null;
+    let bestDelta = maxDeltaMs + 1;
+
+    for (const ev of this._logbookEvents || []) {
+      if (!targetEntities.includes(ev.entity_id)) continue;
+      const stateMatches =
+        (state === "unlocked" && ev.isUnlocked) ||
+        (state === "locked" && ev.isLocked) ||
+        (state === "jammed" && ev.isJammed);
+      if (!stateMatches) continue;
+
+      const delta = Math.abs(ev.when.getTime() - startTimeMs);
+      if (delta <= maxDeltaMs && delta < bestDelta) {
+        bestEv = ev;
+        bestDelta = delta;
+      }
+    }
+
+    if (bestEv) {
+      return {
+        actor: bestEv.actor,
+        sourceIcon: bestEv.sourceIcon,
+        doorName: bestEv.doorName,
+      };
+    }
+
+    // Fallback directly to engine access events for unlocked segments
+    if (state === "unlocked") {
+      const locks = this._getNormalizedLocks();
+      let bestAccess = null;
+      let bestDoorName = "";
+      let bestAccessDelta = maxDeltaMs + 1;
+
+      for (const eid of targetEntities) {
+        const lockDef = locks.find((l) => l.entity === eid);
+        const doorName =
+          lockDef?.name ||
+          this._getEntity(eid)?.attributes?.friendly_name ||
+          eid.replace("lock.", "").replace(/_/g, " ");
+        const ae = this._matchAccessEvent(eid, doorName, startTimeMs, maxDeltaMs);
+        if (ae) {
+          const delta = Math.abs(ae.timeMs - startTimeMs);
+          if (delta < bestAccessDelta) {
+            bestAccess = ae;
+            bestDoorName = doorName;
+            bestAccessDelta = delta;
+          }
+        }
+      }
+
+      if (bestAccess) {
+        const formatted = this._formatAccessEventActor(bestAccess);
+        if (formatted) {
+          return {
+            actor: formatted.actor,
+            sourceIcon: formatted.sourceIcon,
+            doorName: bestDoorName,
+          };
+        }
+      }
+    }
+
+    return null;
   }
 
   // --- TIMELINE SEGMENTS COMPUTATION ---
@@ -835,6 +1215,7 @@ class PassableLockManagerCard extends LitElement {
 
     return merged.map((seg) => {
       const durMs = seg.end - seg.start;
+      const evInfo = this._findSegmentEventInfo([entityId], seg.state, seg.start);
       return {
         state: seg.state,
         start: seg.start,
@@ -854,6 +1235,9 @@ class PassableLockManagerCard extends LitElement {
               })
         }`,
         entityId,
+        actor: evInfo?.actor || null,
+        sourceIcon: evInfo?.sourceIcon || null,
+        doorName: evInfo?.doorName || null,
       };
     });
   }
@@ -931,6 +1315,7 @@ class PassableLockManagerCard extends LitElement {
 
     return merged.map((seg) => {
       const durMs = seg.end - seg.start;
+      const evInfo = this._findSegmentEventInfo(targetEntities, seg.state, seg.start);
       return {
         state: seg.state,
         start: seg.start,
@@ -950,6 +1335,9 @@ class PassableLockManagerCard extends LitElement {
               })
         }`,
         entityId: "all",
+        actor: evInfo?.actor || null,
+        sourceIcon: evInfo?.sourceIcon || null,
+        doorName: evInfo?.doorName || null,
       };
     });
   }
@@ -1551,9 +1939,10 @@ class PassableLockManagerCard extends LitElement {
   _renderActivitySection(locks) {
     const hours = this.config?.timeline_hours || 24;
     const filter = this._selectedTimelineFilter || "all";
+    const selectedDoorName = this._getSelectedDoorName(locks);
     const segments = this._calculateTimelineSegments();
     const axisTicks = this._getTimeAxisTicks(hours);
-    const eventList = this._logbookEvents || [];
+    const eventList = this._getFilteredEvents();
     const isPopupMode = this.config?.detail_mode === "popup";
     const isExpanded = !isPopupMode && this._expandedRecentActivity;
 
@@ -1582,7 +1971,10 @@ class PassableLockManagerCard extends LitElement {
             <div class="timeline-filter-pills">
               <button
                 class="filter-pill ${filter === "all" ? "active" : ""}"
-                @click=${() => (this._selectedTimelineFilter = "all")}
+                @click=${() => {
+                  this._selectedTimelineFilter = "all";
+                  this._hoveredSegment = null;
+                }}
               >
                 <ha-ripple></ha-ripple>
                 All Doors
@@ -1595,7 +1987,10 @@ class PassableLockManagerCard extends LitElement {
                 return html`
                   <button
                     class="filter-pill ${filter === l.entity ? "active" : ""}"
-                    @click=${() => (this._selectedTimelineFilter = l.entity)}
+                    @click=${() => {
+                      this._selectedTimelineFilter = l.entity;
+                      this._hoveredSegment = null;
+                    }}
                   >
                     <ha-ripple></ha-ripple>
                     ${name}
@@ -1616,7 +2011,9 @@ class PassableLockManagerCard extends LitElement {
                   style="width: ${seg.pctWidth}%;"
                   @mouseenter=${() => (this._hoveredSegment = seg)}
                   @mouseleave=${() => (this._hoveredSegment = null)}
-                  @click=${() => (this._hoveredSegment = seg)}
+                  @click=${() =>
+                    (this._hoveredSegment =
+                      this._hoveredSegment === seg ? null : seg)}
                 ></div>
               `
             )}
@@ -1638,6 +2035,26 @@ class PassableLockManagerCard extends LitElement {
                   <span class="tooltip-duration"
                     >(${this._hoveredSegment.durationStr})</span
                   >
+                  ${this._hoveredSegment.actor
+                    ? html`
+                        <span class="tooltip-sep">·</span>
+                        <span
+                          class="tooltip-actor ${this._hoveredSegment
+                            .sourceIcon || ""}"
+                        >
+                          ${this._renderActorIcon(
+                            this._hoveredSegment.sourceIcon,
+                            13
+                          )}
+                          ${filter === "all" && this._hoveredSegment.doorName
+                            ? html`<span class="tooltip-door"
+                                >${this._hoveredSegment.doorName}:</span
+                              >`
+                            : ""}
+                          <span>${this._hoveredSegment.actor}</span>
+                        </span>
+                      `
+                    : ""}
                 </div>
               `
             : ""}
@@ -1671,8 +2088,16 @@ class PassableLockManagerCard extends LitElement {
             >
             <span>
               ${isExpanded
-                ? "Hide Recent Activity Log"
-                : `Show Recent Activity Log (${eventList.length} Events)`}
+                ? selectedDoorName
+                  ? `Hide ${selectedDoorName} Activity Log`
+                  : "Hide Recent Activity Log"
+                : selectedDoorName
+                ? `Show ${selectedDoorName} Activity Log (${eventList.length} ${
+                    eventList.length === 1 ? "Event" : "Events"
+                  })`
+                : `Show Recent Activity Log (${eventList.length} ${
+                    eventList.length === 1 ? "Event" : "Events"
+                  })`}
             </span>
           </div>
           <span class="expand-hint">
@@ -1684,7 +2109,7 @@ class PassableLockManagerCard extends LitElement {
         ${isExpanded
           ? html`
               <div class="event-feed-container fade-in">
-                ${this._renderEventFeed(eventList, hours)}
+                ${this._renderEventFeed(eventList, hours, selectedDoorName)}
               </div>
             `
           : ""}
@@ -1692,11 +2117,13 @@ class PassableLockManagerCard extends LitElement {
     `;
   }
 
-  _renderEventFeed(eventList, hours) {
+  _renderEventFeed(eventList, hours, selectedDoorName = null) {
     if (eventList.length === 0) {
       return html`
         <div class="empty-feed">
-          No lock activity recorded in the last ${hours} hours.
+          ${selectedDoorName
+            ? `No activity recorded for ${selectedDoorName} in the last ${hours} hours.`
+            : `No lock activity recorded in the last ${hours} hours.`}
         </div>
       `;
     }
@@ -1721,15 +2148,9 @@ class PassableLockManagerCard extends LitElement {
                   >
                 </div>
                 <div class="event-sub-line">
-                  <span class="event-actor">
-                    ${ev.sourceIcon === "pin"
-                      ? Icons.Key
-                      : ev.sourceIcon === "user"
-                      ? Icons.User
-                      : ev.sourceIcon === "automation"
-                      ? Icons.Clock
-                      : Icons.Door}
-                    ${ev.actor}
+                  <span class="event-actor ${ev.sourceIcon || ""}">
+                    ${this._renderActorIcon(ev.sourceIcon, 14)}
+                    <span>${ev.actor}</span>
                   </span>
                 </div>
               </div>
@@ -1749,7 +2170,9 @@ class PassableLockManagerCard extends LitElement {
     if (!this._detailSheet) return "";
     const isActivity = this._detailSheet === "activity";
     const hours = this.config?.timeline_hours || 24;
-    const eventList = this._logbookEvents || [];
+    const locks = this._getNormalizedLocks();
+    const selectedDoorName = this._getSelectedDoorName(locks);
+    const eventList = this._getFilteredEvents();
     const totalSlots = this.config?.slots || 10;
     const inactiveSlotIndices = [];
     if (!isActivity) {
@@ -1763,7 +2186,13 @@ class PassableLockManagerCard extends LitElement {
       }
     }
     const title = isActivity
-      ? `Recent Activity (${eventList.length} Events)`
+      ? selectedDoorName
+        ? `${selectedDoorName} Activity (${eventList.length} ${
+            eventList.length === 1 ? "Event" : "Events"
+          })`
+        : `Recent Activity (${eventList.length} ${
+            eventList.length === 1 ? "Event" : "Events"
+          })`
       : `Inactive & Empty Slots (${inactiveSlotIndices.length})`;
 
     return html`
@@ -1800,7 +2229,7 @@ class PassableLockManagerCard extends LitElement {
           </div>
           <div class="detail-sheet-body">
             ${isActivity
-              ? this._renderEventFeed(eventList, hours)
+              ? this._renderEventFeed(eventList, hours, selectedDoorName)
               : inactiveSlotIndices.length === 0
               ? html`<div class="empty-feed">All slots are currently active.</div>`
               : html`
@@ -3081,17 +3510,21 @@ class PassableLockManagerCard extends LitElement {
         background: var(--m3-surface-highest);
         color: var(--m3-on-surface);
         border: 1px solid var(--m3-outline-variant);
-        border-radius: var(--m3-radius-full);
+        border-radius: var(--m3-radius-md);
         font-size: 11px;
         display: inline-flex;
         align-items: center;
-        gap: 8px;
+        flex-wrap: wrap;
+        gap: 6px 8px;
+        max-width: 100%;
+        box-sizing: border-box;
         box-shadow: var(--md-sys-elevation-level2, 0 4px 10px rgba(0, 0, 0, 0.18));
       }
       .tooltip-dot {
         width: 8px;
         height: 8px;
         border-radius: var(--m3-radius-full);
+        flex-shrink: 0;
       }
       .tooltip-dot.locked { background: var(--m3-good); }
       .tooltip-dot.unlocked { background: var(--m3-warn); }
@@ -3107,6 +3540,24 @@ class PassableLockManagerCard extends LitElement {
       .tooltip-duration {
         color: var(--m3-on-surface-variant);
         font-variant-numeric: tabular-nums;
+      }
+      .tooltip-sep {
+        color: var(--m3-outline);
+      }
+      .tooltip-actor {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-weight: 600;
+        color: var(--m3-on-surface);
+      }
+      .tooltip-actor.pin,
+      .tooltip-actor.biometric {
+        color: var(--m3-primary);
+      }
+      .tooltip-door {
+        color: var(--m3-on-surface-variant);
+        font-weight: 500;
       }
 
       .timeline-axis {
@@ -3257,10 +3708,19 @@ class PassableLockManagerCard extends LitElement {
         color: var(--m3-on-surface-variant);
         display: flex;
         align-items: center;
-        gap: 4px;
+        gap: 5px;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
+      }
+      .event-actor.pin,
+      .event-actor.biometric {
+        color: var(--m3-on-surface);
+        font-weight: 500;
+      }
+      .event-actor.pin ha-icon,
+      .event-actor.biometric ha-icon {
+        color: var(--m3-primary);
       }
       .event-time-box {
         text-align: right;

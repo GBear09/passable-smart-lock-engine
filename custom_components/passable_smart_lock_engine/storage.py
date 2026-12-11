@@ -11,6 +11,7 @@ from homeassistant.helpers.storage import Store
 from .const import (
     DAYS_OF_WEEK,
     DEFAULT_SLOTS_COUNT,
+    MAX_ACTIVITY_HISTORY,
     RECURRENCE_WEEKLY,
     STORAGE_KEY,
     STORAGE_VERSION,
@@ -54,6 +55,7 @@ class PassableLockStorage:
             "locks": [],
             "biometrics": {},
             "settings": {"slots_count": DEFAULT_SLOTS_COUNT},
+            "activity_history": [],
         }
 
     async def async_load(self) -> dict[str, Any]:
@@ -78,6 +80,10 @@ class PassableLockStorage:
             self.data["biometrics"] = {}
         if "settings" not in self.data:
             self.data["settings"] = {"slots_count": DEFAULT_SLOTS_COUNT}
+        if "activity_history" not in self.data or not isinstance(
+            self.data["activity_history"], list
+        ):
+            self.data["activity_history"] = []
 
         # Clean up legacy default names like "Slot 9" if no PIN is set
         for s_id, s_data in self.data.get("slots", {}).items():
@@ -139,4 +145,19 @@ class PassableLockStorage:
     async def async_set_biometrics(self, biometrics: dict[str, str]) -> None:
         """Set biometric slot mappings."""
         self.data["biometrics"] = biometrics
+        await self.async_save()
+
+    async def async_record_activity(
+        self,
+        entry: dict[str, Any],
+        max_entries: int = MAX_ACTIVITY_HISTORY,
+    ) -> None:
+        """Prepend an unlock activity event to persistent rolling history."""
+        history = self.data.get("activity_history")
+        if not isinstance(history, list):
+            history = []
+        history.insert(0, dict(entry))
+        if len(history) > max_entries:
+            history = history[:max_entries]
+        self.data["activity_history"] = history
         await self.async_save()

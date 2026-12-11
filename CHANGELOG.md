@@ -5,6 +5,15 @@ All notable changes to **Passable Smart Lock Engine** will be documented in this
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-12-11
+
+### Added
+- **Who-Unlocked-It Attribution (Code Slot & Biometric)**:
+  - Persisted rolling access history (up to 100 events with `lock_entity_id`, `door`, `actor`, `slot`, `method`, `timestamp`) in `.storage` and exposed `activity_history` via `passable_smart_lock_engine/get_data`.
+  - Correlated lock logbook entries with both persisted engine history and `event.passable_smart_lock_engine_lock_access_event` recorder history (deduplicating HA restart replays) to display who unlocked the door and which keypad code slot or fingerprint slot was used (e.g. `Kelly (Cleaner) · Slot #7`, `Margaret · Fingerprint #4`).
+- **Timeline Bar Hover Tooltip Attribution**: Enriched timeline hover/tap tooltips to show who triggered the lock/unlock event (and which door when viewing `All Doors`).
+- **Per-Door Activity Log Filtering**: Selecting a door pill (`All Doors` / individual door) now filters both the timeline bar and the Recent Activity dropdown / detail sheet.
+
 ## [1.3.0] - 2026-12-01
 
 ### ✨ Material 3 Expressive (M3E) Design Overhaul

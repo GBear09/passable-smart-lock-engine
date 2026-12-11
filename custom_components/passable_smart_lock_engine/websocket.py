@@ -52,6 +52,7 @@ def async_register_websocket_api(hass: HomeAssistant, engine: PassableLockEngine
                 "biometrics": engine.biometric_mappings,
                 "slots_count": engine.slots_count,
                 "last_activity": engine.last_activity,
+                "activity_history": engine.storage.data.get("activity_history", []),
             },
         )
 

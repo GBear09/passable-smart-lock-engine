@@ -4,7 +4,7 @@ from typing import Final
 
 DOMAIN: Final = "passable_smart_lock_engine"
 NAME: Final = "Passable Smart Lock Engine"
-VERSION: Final = "1.3.0"
+VERSION: Final = "1.6.0"
 
 # Configuration & Options keys
 CONF_LOCKS: Final = "locks"
@@ -31,6 +31,7 @@ MAX_BIOMETRIC_SLOTS_COUNT: Final = 20
 # Storage
 STORAGE_KEY: Final = "passable_smart_lock_engine.storage"
 STORAGE_VERSION: Final = 1
+MAX_ACTIVITY_HISTORY: Final = 100
 
 # Supported Platforms
 PLATFORMS: Final = ["switch", "sensor", "button", "event"]
