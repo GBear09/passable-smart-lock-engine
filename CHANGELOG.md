@@ -5,6 +5,12 @@ All notable changes to **Passable Smart Lock Engine** will be documented in this
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.1] - 2026-12-25
+
+### Fixed
+- **Top-Layer Slot Edit, Detail Sheet & Confirm Dialogs**: Moved modal dialogs outside `<ha-card>` and upgraded them to native top-layer `<dialog>` (`showModal()`) elements so slot editing popups render centered in the full viewport without being cropped when the card is hosted inside another popup (such as `browser_mod.popup` or `passable-home-3d-card`) with inactive/empty slots hidden.
+- **M3E Popup Rounded Corners & Layout Parity**: Switched popup and confirmation dialog corner radii to explicit `--m3-radius-dialog` (`var(--md-sys-shape-corner-extra-large, 28px)`) with individual top-corner radii on mobile bottom sheets so corners remain rounded under theme/popup overrides, switched `.modal-scroll-area` to `flex: 1 1 auto; min-height: 0;`, and cleared CSS animations during mobile swipe-down drags.
+
 ## [1.6.0] - 2026-12-11
 
 ### Added

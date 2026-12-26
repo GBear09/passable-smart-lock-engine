@@ -1,4 +1,4 @@
-const CARD_VERSION = "1.6.0";
+const CARD_VERSION = "1.6.1";
 
 const LitElement = Object.getPrototypeOf(
   customElements.get("ha-panel-lovelace") ||
@@ -166,12 +166,15 @@ class PassableLockManagerCard extends LitElement {
     this._swipeResetTimer = null;
     this._onKeyDown = (ev) => {
       if (ev.key === "Escape") {
+        if (this.shadowRoot?.querySelector("dialog.popup-overlay[open]")) {
+          return;
+        }
         if (this._confirmDialog) {
           this._closeConfirmDialog();
         } else if (this._editingSlot) {
           this._closeEdit();
         } else if (this._detailSheet) {
-          this._detailSheet = null;
+          this._closeDetailSheet();
         }
       }
     };
@@ -215,6 +218,16 @@ class PassableLockManagerCard extends LitElement {
     window.removeEventListener("keydown", this._onKeyDown);
     clearTimeout(this._closeEditTimer);
     clearTimeout(this._swipeResetTimer);
+    const openDialogs = this.shadowRoot?.querySelectorAll("dialog.popup-overlay[open]");
+    if (openDialogs) {
+      for (const dlg of openDialogs) {
+        try {
+          if (typeof dlg.close === "function") dlg.close();
+        } catch {
+          // ignore
+        }
+      }
+    }
     this._unlockBackgroundScroll();
     if (this._fetchTimer) {
       clearInterval(this._fetchTimer);
@@ -243,6 +256,25 @@ class PassableLockManagerCard extends LitElement {
         this._expandedInactive = false;
       } else if (this.config?.default_expand_activity !== undefined) {
         this._expandedRecentActivity = this.config.default_expand_activity;
+      }
+    }
+    this._syncTopLayerDialogs();
+  }
+
+  _syncTopLayerDialogs() {
+    const dialogs = this.shadowRoot?.querySelectorAll("dialog.popup-overlay");
+    if (!dialogs) return;
+    for (const dlg of dialogs) {
+      if (!dlg.open && !dlg.classList.contains("closing")) {
+        try {
+          if (typeof dlg.showModal === "function") {
+            dlg.showModal();
+          } else {
+            dlg.setAttribute("open", "");
+          }
+        } catch {
+          dlg.setAttribute("open", "");
+        }
       }
     }
   }
@@ -1418,6 +1450,7 @@ class PassableLockManagerCard extends LitElement {
       }
       if (dy > 10) {
         this._touchDragging = true;
+        this._touchTarget.style.animation = "none";
         this._touchTarget.style.transition = "none";
       } else {
         return;
@@ -1426,7 +1459,7 @@ class PassableLockManagerCard extends LitElement {
     this._touchCurrentY = curY;
     const offset = Math.max(0, dy);
     this._touchTarget.style.transform = `translateY(${offset}px)`;
-    const overlay = this.shadowRoot?.querySelector(".popup-overlay:not(.confirm-overlay)");
+    const overlay = this.shadowRoot?.querySelector(".edit-overlay");
     if (overlay) {
       overlay.style.opacity = String(Math.max(0.25, 1 - offset / 380));
     }
@@ -1440,7 +1473,7 @@ class PassableLockManagerCard extends LitElement {
     }
     const dy = (this._touchCurrentY ?? this._touchStartY) - this._touchStartY;
     const target = this._touchTarget;
-    const overlay = this.shadowRoot?.querySelector(".popup-overlay:not(.confirm-overlay)");
+    const overlay = this.shadowRoot?.querySelector(".edit-overlay");
     this._touchStartY = undefined;
     this._touchDragging = false;
     this._touchInScroll = false;
@@ -1452,7 +1485,10 @@ class PassableLockManagerCard extends LitElement {
       if (overlay) overlay.style.opacity = "";
       clearTimeout(this._swipeResetTimer);
       this._swipeResetTimer = setTimeout(() => {
-        if (target) target.style.transition = "";
+        if (target) {
+          target.style.transition = "";
+          target.style.animation = "";
+        }
       }, 360);
     }
   }
@@ -1461,12 +1497,35 @@ class PassableLockManagerCard extends LitElement {
     if (this._touchTarget) {
       this._touchTarget.style.transform = "";
       this._touchTarget.style.transition = "";
+      this._touchTarget.style.animation = "";
     }
-    const overlay = this.shadowRoot?.querySelector(".popup-overlay:not(.confirm-overlay)");
+    const overlay = this.shadowRoot?.querySelector(".edit-overlay");
     if (overlay) overlay.style.opacity = "";
     this._touchStartY = undefined;
     this._touchDragging = false;
     this._touchInScroll = false;
+  }
+
+  _openDetailSheet(sheet) {
+    this._editingSlot = null;
+    this._detailSheet = sheet;
+    this._lockBackgroundScroll();
+  }
+
+  _closeDetailSheet() {
+    if (!this._detailSheet) return;
+    const dlg = this.shadowRoot?.querySelector("dialog.detail-overlay");
+    if (dlg?.open && typeof dlg.close === "function") {
+      try {
+        dlg.close();
+      } catch {
+        // ignore
+      }
+    }
+    this._detailSheet = null;
+    if (!this._editingSlot && !this._confirmDialog) {
+      this._unlockBackgroundScroll();
+    }
   }
 
   _openConfirmDialog({ title, message, confirmLabel = "Delete", danger = true, onConfirm }) {
@@ -1475,8 +1534,16 @@ class PassableLockManagerCard extends LitElement {
   }
 
   _closeConfirmDialog() {
+    const dlg = this.shadowRoot?.querySelector("dialog.confirm-overlay");
+    if (dlg?.open && typeof dlg.close === "function") {
+      try {
+        dlg.close();
+      } catch {
+        // ignore
+      }
+    }
     this._confirmDialog = null;
-    if (!this._editingSlot) {
+    if (!this._editingSlot && !this._detailSheet) {
       this._unlockBackgroundScroll();
     }
   }
@@ -1486,6 +1553,26 @@ class PassableLockManagerCard extends LitElement {
     if (!this._canManagePins()) return;
     clearTimeout(this._closeEditTimer);
     clearTimeout(this._swipeResetTimer);
+    const detailDlg = this.shadowRoot?.querySelector("dialog.detail-overlay");
+    if (detailDlg?.open && typeof detailDlg.close === "function") {
+      try {
+        detailDlg.close();
+      } catch {
+        // ignore
+      }
+    }
+    const existingEditOverlay = this.shadowRoot?.querySelector("dialog.edit-overlay");
+    if (existingEditOverlay) {
+      existingEditOverlay.classList.remove("closing");
+      existingEditOverlay.style.opacity = "";
+      const existingContent = existingEditOverlay.querySelector(".popup-content");
+      if (existingContent) {
+        existingContent.classList.remove("closing");
+        existingContent.style.transform = "";
+        existingContent.style.transition = "";
+        existingContent.style.animation = "";
+      }
+    }
     this._detailSheet = null;
     this._editingSlot = slot;
     this._saveError = null;
@@ -1518,21 +1605,36 @@ class PassableLockManagerCard extends LitElement {
 
   _closeEdit() {
     if (!this._editingSlot) return;
-    const overlay = this.shadowRoot?.querySelector(".popup-overlay:not(.confirm-overlay)");
+    const overlay = this.shadowRoot?.querySelector("dialog.edit-overlay");
+    if (overlay?.classList.contains("closing")) return;
     const content = overlay?.querySelector(".popup-content");
     if (overlay && content) {
       overlay.classList.add("closing");
       content.classList.add("closing");
       clearTimeout(this._closeEditTimer);
       this._closeEditTimer = setTimeout(() => {
+        if (overlay.open && typeof overlay.close === "function") {
+          try {
+            overlay.close();
+          } catch {
+            // ignore
+          }
+        }
         this._editingSlot = null;
         this._saveError = null;
-        if (!this._confirmDialog) this._unlockBackgroundScroll();
+        if (!this._confirmDialog && !this._detailSheet) this._unlockBackgroundScroll();
       }, 150);
     } else {
+      if (overlay?.open && typeof overlay.close === "function") {
+        try {
+          overlay.close();
+        } catch {
+          // ignore
+        }
+      }
       this._editingSlot = null;
       this._saveError = null;
-      if (!this._confirmDialog) this._unlockBackgroundScroll();
+      if (!this._confirmDialog && !this._detailSheet) this._unlockBackgroundScroll();
     }
   }
 
@@ -1704,10 +1806,10 @@ class PassableLockManagerCard extends LitElement {
     return html`
       <ha-card class="container">
         ${this._renderMainView()}
-        ${this._detailSheet && !this._editingSlot ? this._renderDetailSheet() : ""}
-        ${this._editingSlot ? this._renderEdit() : ""}
-        ${this._renderConfirmDialog()}
       </ha-card>
+      ${this._detailSheet && !this._editingSlot ? this._renderDetailSheet() : ""}
+      ${this._editingSlot ? this._renderEdit() : ""}
+      ${this._renderConfirmDialog()}
     `;
   }
 
@@ -2074,8 +2176,7 @@ class PassableLockManagerCard extends LitElement {
           tabindex="0"
           @click=${() => {
             if (isPopupMode) {
-              this._editingSlot = null;
-              this._detailSheet = "activity";
+              this._openDetailSheet("activity");
             } else {
               this._expandedRecentActivity = !this._expandedRecentActivity;
             }
@@ -2196,17 +2297,23 @@ class PassableLockManagerCard extends LitElement {
       : `Inactive & Empty Slots (${inactiveSlotIndices.length})`;
 
     return html`
-      <div
-        class="popup-overlay"
+      <dialog
+        class="popup-overlay detail-overlay"
+        aria-label=${title}
+        @keydown=${(ev) => {
+          if (ev.key === "Escape") ev.stopPropagation();
+        }}
+        @cancel=${(ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          this._closeDetailSheet();
+        }}
         @click=${(ev) => {
-          if (ev.target === ev.currentTarget) this._detailSheet = null;
+          if (ev.target === ev.currentTarget) this._closeDetailSheet();
         }}
       >
         <div
           class="popup-content"
-          role="dialog"
-          aria-modal="true"
-          aria-label=${title}
           @click=${(ev) => ev.stopPropagation()}
         >
           <div class="drag-handle"></div>
@@ -2215,7 +2322,7 @@ class PassableLockManagerCard extends LitElement {
               <button
                 type="button"
                 class="close-button"
-                @click=${() => (this._detailSheet = null)}
+                @click=${() => this._closeDetailSheet()}
                 aria-label="Close"
                 title="Close"
               >
@@ -2241,7 +2348,7 @@ class PassableLockManagerCard extends LitElement {
                 `}
           </div>
         </div>
-      </div>
+      </dialog>
     `;
   }
 
@@ -2305,8 +2412,7 @@ class PassableLockManagerCard extends LitElement {
                 class="expand-toggle-btn"
                 @click=${() => {
                   if (isPopupMode) {
-                    this._editingSlot = null;
-                    this._detailSheet = "inactive";
+                    this._openDetailSheet("inactive");
                   } else {
                     this._expandedInactive = !this._expandedInactive;
                   }
@@ -2428,8 +2534,17 @@ class PassableLockManagerCard extends LitElement {
     const isTimerActive = Boolean(slotData?.timer_expires_at);
 
     return html`
-      <div
-        class="popup-overlay"
+      <dialog
+        class="popup-overlay edit-overlay"
+        aria-label="Edit Slot ${slot}"
+        @keydown=${(ev) => {
+          if (ev.key === "Escape") ev.stopPropagation();
+        }}
+        @cancel=${(ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          this._closeEdit();
+        }}
         @click=${(ev) => {
           if (ev.target === ev.currentTarget) this._closeEdit();
         }}
@@ -2925,7 +3040,7 @@ class PassableLockManagerCard extends LitElement {
             </div>
           </div>
         </div>
-      </div>
+      </dialog>
     `;
   }
 
@@ -2933,13 +3048,25 @@ class PassableLockManagerCard extends LitElement {
     const d = this._confirmDialog;
     if (!d) return "";
     return html`
-      <div class="popup-overlay confirm-overlay" @click=${() => this._closeConfirmDialog()}>
+      <dialog
+        class="popup-overlay confirm-overlay"
+        role="alertdialog"
+        aria-labelledby="m3-confirm-title"
+        aria-describedby="m3-confirm-body"
+        @keydown=${(ev) => {
+          if (ev.key === "Escape") ev.stopPropagation();
+        }}
+        @cancel=${(ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          this._closeConfirmDialog();
+        }}
+        @click=${(ev) => {
+          if (ev.target === ev.currentTarget) this._closeConfirmDialog();
+        }}
+      >
         <div
           class="m3-confirm-dialog"
-          role="alertdialog"
-          aria-modal="true"
-          aria-labelledby="m3-confirm-title"
-          aria-describedby="m3-confirm-body"
           @click=${(ev) => ev.stopPropagation()}
         >
           <h3 id="m3-confirm-title" class="m3-confirm-title">${d.title}</h3>
@@ -2961,7 +3088,7 @@ class PassableLockManagerCard extends LitElement {
             ><ha-ripple></ha-ripple>${d.confirmLabel || "Confirm"}</button>
           </div>
         </div>
-      </div>
+      </dialog>
     `;
   }
 
@@ -3036,6 +3163,7 @@ class PassableLockManagerCard extends LitElement {
 
         /* Material 3 Expressive Shape Scale */
         --m3-radius-card: var(--ha-card-border-radius, var(--md-sys-shape-corner-extra-large, 28px));
+        --m3-radius-dialog: var(--md-sys-shape-corner-extra-large, 28px);
         --m3-radius-inner: clamp(16px, calc(var(--ha-card-border-radius, 28px) - 8px), 20px);
         --m3-radius-lg: var(--md-sys-shape-corner-large, 16px);
         --m3-radius-md: var(--md-sys-shape-corner-medium, 12px);
@@ -3981,22 +4109,38 @@ class PassableLockManagerCard extends LitElement {
       }
 
       /* M3 RESPONSIVE MODAL DIALOG / BOTTOM SHEET & BASIC CONFIRM DIALOG */
+      dialog.popup-overlay,
       .popup-overlay {
         position: fixed;
         inset: 0;
+        width: 100%;
+        height: 100%;
+        max-width: none;
+        max-height: none;
+        margin: 0;
+        border: none;
         background-color: var(--mdc-dialog-scrim-color, var(--dialog-backdrop-background, rgba(0, 0, 0, 0.32)));
         backdrop-filter: var(--ha-dialog-scrim-backdrop-filter, var(--dialog-backdrop-filter, none));
         -webkit-backdrop-filter: var(--ha-dialog-scrim-backdrop-filter, var(--dialog-backdrop-filter, none));
+        color: inherit;
         display: flex;
         justify-content: center;
         align-items: center;
         padding: 16px;
         box-sizing: border-box;
+        overflow: visible;
         overscroll-behavior: contain;
         z-index: 9999;
         animation: ha-popup-backdrop-fade-in var(--m3-effects-default) forwards;
         will-change: opacity;
       }
+      dialog.popup-overlay:not([open]) {
+        display: none;
+      }
+      dialog.popup-overlay::backdrop {
+        background: transparent;
+      }
+      dialog.popup-overlay.confirm-overlay,
       .popup-overlay.confirm-overlay {
         z-index: 10002;
         align-items: center;
@@ -4007,12 +4151,13 @@ class PassableLockManagerCard extends LitElement {
         animation: ha-popup-backdrop-fade-out var(--m3-effects-fast) forwards;
       }
       .popup-content {
-        background-color: var(--ha-dialog-surface-background, var(--m3-surface-high));
+        background-color: var(--ha-dialog-surface-background, var(--md-sys-color-surface-container-high, var(--card-background-color, #ffffff)));
         padding: 16px 18px 20px;
-        border-radius: var(--ha-dialog-border-radius, var(--m3-radius-card));
+        border-radius: var(--m3-radius-dialog);
         width: 100%;
         max-width: 520px;
         max-height: 90vh;
+        max-height: 90dvh;
         overflow: hidden;
         overscroll-behavior: contain;
         touch-action: pan-y;
@@ -4120,14 +4265,15 @@ class PassableLockManagerCard extends LitElement {
         overscroll-behavior: contain;
         -webkit-overflow-scrolling: touch;
         touch-action: pan-y;
-        max-height: calc(90vh - 104px);
+        flex: 1 1 auto;
+        min-height: 0;
         padding-right: 2px;
       }
 
       .m3-confirm-dialog {
-        background-color: var(--ha-dialog-surface-background, var(--m3-surface-high));
+        background-color: var(--ha-dialog-surface-background, var(--md-sys-color-surface-container-high, var(--card-background-color, #ffffff)));
         color: var(--m3-on-surface);
-        border-radius: 28px;
+        border-radius: var(--m3-radius-dialog);
         width: 100%;
         max-width: 340px;
         padding: 24px;
@@ -4197,13 +4343,20 @@ class PassableLockManagerCard extends LitElement {
       .m3-btn-filled:active { border-radius: var(--m3-radius-sm); transform: scale(0.96); }
 
       @media (max-width: 768px) {
+        dialog.popup-overlay:not(.confirm-overlay),
         .popup-overlay:not(.confirm-overlay) {
           align-items: flex-end;
           padding: 0;
         }
         .popup-content {
+          width: 100%;
           max-width: 100%;
-          border-radius: var(--ha-dialog-border-radius, 28px) var(--ha-dialog-border-radius, 28px) 0 0;
+          max-height: 92vh;
+          max-height: 92dvh;
+          border-top-left-radius: var(--m3-radius-dialog);
+          border-top-right-radius: var(--m3-radius-dialog);
+          border-bottom-left-radius: 0;
+          border-bottom-right-radius: 0;
           padding-bottom: max(24px, env(safe-area-inset-bottom, 24px));
           animation: ha-popup-sheet-in var(--m3-spatial-default) forwards;
         }
